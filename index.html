@@ -1,34 +1,4135 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ja">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GBA Emulator v0.1</title>
-<link rel="stylesheet" href="style.css">
-</head>
-<body>
-<main>
-  <h1>GBA Emulator <small>v0.1</small></h1>
-  <div id="drop">
-    <canvas id="screen" width="240" height="160"></canvas>
-    <p>ここに .gba ファイルをドラッグ＆ドロップ</p>
-  </div>
-  <div class="controls">
-    <label>ROM: <input type="file" id="rom" accept=".gba,.bin"></label>
-    <button id="start">Start</button>
-    <button id="pause">Pause</button>
-    <button id="reset">Reset</button>
-  </div>
-  <p class="info">FPS: <span id="fps">0</span> / PC: <span id="pc">0x08000000</span></p>
-  <p id="status">-</p>
-  <section class="keys">
-    <h2>キー操作</h2>
-    <ul>
-      <li>矢印キー: 十字キー</li><li>X: Aボタン / Z: Bボタン</li>
-      <li>A: Lボタン / S: Rボタン</li><li>Enter: Start / Shift: Select</li>
-    </ul>
-  </section>
-</main>
-<script type="module" src="src/main.js"></script>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>GBAエミュレータ</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=M+PLUS+Rounded+1c:wght@400;500;700;800&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet" />
+    <style>
+      button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2.25rem; }
+      body { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
+
+      :root{
+        --bg:#e9e7f5; --bg-accent:#dcd8f2; --panel:#ffffff; --panel-2:#f4f2fc;
+        --ink:#241f3a; --ink-soft:#5b5570; --line:#cfc9e8;
+        --shell-1:#7a68e8; --shell-2:#5a48c8; --shell-edge:#4636a3;
+        --bezel:#191624; --bezel-2:#262238;
+        --accent:#ffcf3f; --accent-ink:#3a2c00;
+        --a-btn:#e5484d; --b-btn:#e5484d;
+        --ok:#1f9d63; --warn:#c77400; --bad:#d92d20;
+        --mono:'IBM Plex Mono', ui-monospace, monospace;
+        --sans:'M PLUS Rounded 1c', system-ui, -apple-system, "Hiragino Maru Gothic ProN", sans-serif;
+        --dot:'DotGothic16', var(--sans);
+      }
+      @media (prefers-color-scheme: dark){
+        :root{
+          --bg:#100e1a; --bg-accent:#17142a; --panel:#1d1a2e; --panel-2:#252140;
+          --ink:#efeaf9; --ink-soft:#b3abcf; --line:#3a3560;
+          --shell-1:#6a58d8; --shell-2:#4c3bb0; --shell-edge:#382a85;
+          --bezel:#0a0912; --bezel-2:#17142a;
+        }
+      }
+      *{ box-sizing:border-box; }
+      html,body{ margin:0; padding:0; }
+      body{
+        font-family:var(--sans); color:var(--ink); background:
+          radial-gradient(900px 480px at 85% -10%, var(--bg-accent), transparent 60%),
+          var(--bg);
+        line-height:1.55;
+      }
+      .wrap{ max-width:1060px; margin:0 auto; padding:18px 14px 40px; }
+
+      /* ---------- console shell ---------- */
+      .console{
+        background:linear-gradient(160deg, var(--shell-1), var(--shell-2) 70%);
+        border:2px solid var(--shell-edge);
+        border-radius:28px 28px 60px 28px;
+        padding:18px 18px 20px;
+        box-shadow:0 18px 40px rgba(30,20,90,.28), inset 0 2px 0 rgba(255,255,255,.25);
+        color:#fff;
+      }
+      .console-top{ display:flex; align-items:center; gap:10px; padding:0 4px 12px; }
+      .led{ width:10px; height:10px; border-radius:50%; background:#5c5648; box-shadow:inset 0 1px 2px rgba(0,0,0,.5); flex:none; transition:background .2s; }
+      .led.on{ background:#ff4747; box-shadow:0 0 8px #ff4747, inset 0 1px 1px rgba(255,255,255,.6); }
+      .power-label{ font-size:11px; letter-spacing:.14em; font-weight:700; opacity:.85; }
+      .top-status{ margin-left:auto; font-family:var(--mono); font-size:12px; background:rgba(0,0,0,.28); padding:4px 10px; border-radius:999px; white-space:nowrap; }
+      .bezel{
+        background:linear-gradient(180deg, var(--bezel-2), var(--bezel));
+        border-radius:14px 14px 34px 14px;
+        padding:16px 16px 12px;
+        box-shadow:inset 0 2px 10px rgba(0,0,0,.7);
+      }
+      .screen-frame{ position:relative; background:#0b0a10; border-radius:6px; overflow:hidden; }
+      canvas#lcd{
+        display:block; width:100%; height:auto; aspect-ratio:3/2;
+        image-rendering:pixelated; image-rendering:crisp-edges;
+        background:#9ca88a;
+      }
+      .scanlines{
+        position:absolute; inset:0; pointer-events:none;
+        background:repeating-linear-gradient(0deg, rgba(0,0,0,.10) 0 1px, transparent 1px 3px);
+        mix-blend-mode:multiply;
+      }
+      .screen-msg{
+        position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+        gap:8px; text-align:center; padding:16px; color:#dfe6cf; background:rgba(10,12,6,.55);
+        font-family:var(--dot); letter-spacing:.04em;
+      }
+      .screen-msg .big{ font-size:clamp(18px, 4.5vw, 28px); }
+      .screen-msg .small{ font-size:13px; opacity:.85; font-family:var(--sans); }
+      .screen-msg.hidden{ display:none; }
+      .bezel-label{ text-align:center; font-family:var(--dot); color:#9d97b8; font-size:13px; letter-spacing:.3em; padding-top:9px; }
+
+      /* ---------- controls ---------- */
+      .controls{ margin-top:16px; }
+      .shoulders{ display:flex; justify-content:space-between; gap:12px; margin-bottom:6px; }
+      .shoulder{
+        flex:0 0 30%; min-height:44px; border-radius:12px 12px 6px 6px; border:2px solid var(--shell-edge);
+        background:linear-gradient(180deg, rgba(255,255,255,.28), rgba(0,0,0,.12));
+        color:#fff; font-weight:800; font-size:15px; cursor:pointer; touch-action:none; user-select:none; -webkit-user-select:none;
+      }
+      .mid-controls{ display:flex; align-items:center; justify-content:space-between; gap:10px; }
+      .dpad{ display:grid; grid-template-columns:repeat(3, 46px); grid-template-rows:repeat(3, 46px); flex:none; }
+      .dpad button{
+        border:2px solid #221d33; background:linear-gradient(180deg,#3a3454,#241f3a); color:#cfc9ea;
+        font-size:15px; cursor:pointer; touch-action:none; user-select:none; -webkit-user-select:none; padding:0;
+      }
+      .dpad .up{ grid-area:1/2; border-radius:8px 8px 0 0; border-bottom:none; }
+      .dpad .left{ grid-area:2/1; border-radius:8px 0 0 8px; border-right:none; }
+      .dpad .center{ grid-area:2/2; background:#241f3a; border:none; cursor:default; }
+      .dpad .right{ grid-area:2/3; border-radius:0 8px 8px 0; border-left:none; }
+      .dpad .down{ grid-area:3/2; border-radius:0 0 8px 8px; border-top:none; }
+      .dpad button.pressed, .ab button.pressed, .shoulder.pressed, .pill.pressed{ filter:brightness(1.5); transform:translateY(1px); }
+      .ab{ display:flex; gap:14px; align-items:center; flex:none; transform:rotate(-14deg); padding:8px 4px; }
+      .ab button{
+        width:58px; height:58px; border-radius:50%; border:2px solid rgba(0,0,0,.35);
+        background:radial-gradient(circle at 35% 30%, #ff8a8e, var(--a-btn) 60%, #b92c30);
+        color:#fff; font-weight:800; font-size:19px; cursor:pointer; touch-action:none; user-select:none; -webkit-user-select:none;
+        box-shadow:0 4px 0 rgba(0,0,0,.3);
+      }
+      .ab .btn-b{ margin-top:22px; }
+      .pills{ display:flex; gap:14px; justify-content:center; margin-top:12px; }
+      .pill{
+        min-width:86px; min-height:36px; border-radius:999px; border:2px solid var(--shell-edge);
+        background:linear-gradient(180deg, rgba(255,255,255,.25), rgba(0,0,0,.15));
+        color:#fff; font-weight:700; font-size:12px; letter-spacing:.12em; cursor:pointer;
+        touch-action:none; user-select:none; -webkit-user-select:none;
+      }
+
+      /* ---------- panels ---------- */
+      .panels{ display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+      @media (max-width:760px){ .panels{ grid-template-columns:1fr; } }
+      .panel{ background:var(--panel); border:1.5px solid var(--line); border-radius:16px; padding:16px 18px; }
+      .panel h2{ font-family:var(--dot); font-size:19px; margin:0 0 10px; letter-spacing:.05em; font-weight:400; }
+      .panel p{ margin:6px 0; color:var(--ink-soft); font-size:14px; }
+      .drop{
+        border:2px dashed var(--line); border-radius:12px; padding:16px 12px; text-align:center;
+        background:var(--panel-2); transition:border-color .15s, background .15s;
+      }
+      .drop.drag{ border-color:var(--shell-1); background:var(--bg-accent); }
+      .drop .dz-title{ font-weight:800; font-size:15px; }
+      .drop .dz-sub{ font-size:12.5px; color:var(--ink-soft); margin-top:2px; }
+      .btn-row{ display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+      .btn{
+        min-height:44px; padding:8px 16px; border-radius:10px; border:1.5px solid var(--line);
+        background:var(--panel-2); color:var(--ink); font-family:var(--sans); font-weight:700; font-size:14px; cursor:pointer;
+      }
+      .btn.primary{ background:var(--accent); border-color:#d9a400; color:var(--accent-ink); }
+      .btn:disabled{ opacity:.45; cursor:not-allowed; }
+      .btn:active:not(:disabled){ transform:translateY(1px); }
+      dl.info{ display:grid; grid-template-columns:auto 1fr; gap:3px 14px; margin:12px 0 0; font-size:13.5px; }
+      dl.info dt{ color:var(--ink-soft); font-weight:700; white-space:nowrap; }
+      dl.info dd{ margin:0; font-family:var(--mono); font-size:12.5px; word-break:break-all; align-self:center; }
+      .debug-grid{ display:grid; grid-template-columns:repeat(2, 1fr); gap:6px 16px; font-family:var(--mono); font-size:12.5px; }
+      .debug-grid .k{ color:var(--ink-soft); }
+      .debug-grid .v{ text-align:right; font-weight:600; }
+      table.keys{ width:100%; border-collapse:collapse; font-size:13.5px; }
+      table.keys td{ padding:5px 4px; border-bottom:1px solid var(--line); }
+      table.keys td:first-child{ font-family:var(--mono); font-size:12.5px; white-space:nowrap; width:46%; }
+      table.keys tr:last-child td{ border-bottom:none; }
+      ul.notes{ margin:6px 0; padding-left:20px; font-size:14px; color:var(--ink-soft); }
+      ul.notes li{ margin:3px 0; }
+      .status-line{ font-size:13.5px; font-weight:700; margin-top:10px; min-height:1.4em; }
+      .status-line.ok{ color:var(--ok); } .status-line.warn{ color:var(--warn); } .status-line.bad{ color:var(--bad); }
+      .foot{ margin-top:16px; font-size:12.5px; color:var(--ink-soft); text-align:center; }
+      /* iOS WebView-safe file picker: the file input itself is the big,
+         visible, tappable control (never hidden), and no accept filter
+         is set in markup so .gba / .gb files are never greyed out on iOS. */
+      .pick-area{ margin-top:12px; }
+      .pick-input{
+        display:block; width:100%; min-height:68px; padding:8px;
+        border-radius:14px; border:2px dashed var(--line); background:var(--panel-2);
+        font-family:var(--sans); font-size:16px; color:var(--ink); cursor:pointer;
+        -webkit-tap-highlight-color:transparent; touch-action:manipulation;
+      }
+      .pick-input::file-selector-button, .pick-input::-webkit-file-upload-button{
+        min-height:52px; padding:10px 22px; margin-right:12px;
+        border-radius:10px; border:2px solid #d9a400; background:var(--accent); color:var(--accent-ink);
+        font-family:var(--sans); font-size:17px; font-weight:800; cursor:pointer;
+        box-shadow:0 3px 0 rgba(0,0,0,.18);
+      }
+      .pick-input::file-selector-button:active, .pick-input::-webkit-file-upload-button:active{ transform:translateY(1px); }
+      .pick-note{ margin:8px 2px 0; font-size:12.5px; color:var(--ink-soft); }
+      .file-name{
+        margin-top:10px; padding:9px 12px; border-radius:10px; border:1.5px dashed var(--line);
+        background:var(--panel-2); font-family:var(--mono); font-size:12.5px; word-break:break-all; min-height:2.4em;
+      }
+      .save-head{ font-family:var(--dot); font-size:16px; margin:16px 0 4px; letter-spacing:.05em; }
+      .save-info{ font-size:13px; color:var(--ink-soft); margin:4px 0 0; min-height:1.4em; }
+      .save-info b{ color:var(--ink); }
+      .btn.danger-armed{ background:#fde8e5; border-color:var(--bad); color:var(--bad); }
+      /* ---------- fast-forward ---------- */
+      .ff-area{ margin-top:12px; border:1.5px solid var(--line); border-radius:12px; padding:12px; background:var(--panel-2); }
+      .ff-big{
+        display:block; width:100%; min-height:64px; border-radius:14px; border:2px solid #d9a400;
+        background:var(--accent); color:var(--accent-ink); font-family:var(--sans); font-weight:800; font-size:19px;
+        cursor:pointer; touch-action:none; user-select:none; -webkit-user-select:none; box-shadow:0 4px 0 rgba(0,0,0,.18);
+      }
+      .ff-big:disabled{ opacity:.45; cursor:not-allowed; box-shadow:none; }
+      .ff-big.active{ filter:brightness(1.08); transform:translateY(2px); box-shadow:0 1px 0 rgba(0,0,0,.18); background:#ffd94d; }
+      .ff-row{ display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; align-items:stretch; }
+      .ff-rate{ display:flex; gap:0; border:1.5px solid var(--line); border-radius:10px; overflow:hidden; }
+      .ff-rate button{
+        min-height:44px; padding:8px 18px; border:none; background:var(--panel); color:var(--ink-soft);
+        font-family:var(--sans); font-weight:800; font-size:15px; cursor:pointer;
+      }
+      .ff-rate button.sel{ background:var(--shell-2); color:#fff; }
+      .ff-rate button:disabled{ opacity:.45; cursor:not-allowed; }
+      .ff-note{ font-size:12.5px; color:var(--ink-soft); margin:8px 2px 0; }
+      .ff-status{ font-family:var(--mono); font-size:12.5px; font-weight:600; }
+      /* ---------- state save slots ---------- */
+      .state-slots{ display:flex; flex-direction:column; gap:10px; margin-top:10px; }
+      .slot-row{
+        border:1.5px solid var(--line); border-radius:12px; padding:10px 12px; background:var(--panel-2);
+        display:flex; flex-wrap:wrap; gap:8px 10px; align-items:center;
+      }
+      .slot-row .slot-name{ font-weight:800; font-size:14.5px; white-space:nowrap; }
+      .slot-row .slot-meta{ font-size:12.5px; color:var(--ink-soft); font-family:var(--mono); flex:1 1 140px; min-width:120px; }
+      .slot-row .slot-meta.filled{ color:var(--ink); }
+      .slot-row .btn{ min-height:44px; padding:8px 14px; }
+      .slot-row .btn.small{ min-height:44px; padding:8px 10px; font-size:13px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+
+      <section class="console" aria-label="GBA本体">
+        <div class="console-top">
+          <span class="led" id="led"></span>
+          <span class="power-label">POWER</span>
+          <span class="top-status" id="topStatus">ROM未読込</span>
+        </div>
+        <div class="bezel">
+          <div class="screen-frame" id="screenFrame">
+            <canvas id="lcd" width="240" height="160"></canvas>
+            <div class="scanlines"></div>
+            <div class="screen-msg" id="screenMsg">
+              <div class="big">ROM を よみこんでね</div>
+              <div class="small">手持ちの .gba / .gb ファイルを選ぶか、まず「デモROMで試す」で動作確認できます</div>
+            </div>
+          </div>
+          <div class="bezel-label">DOT MATRIX WITH STEREO SOUND</div>
+        </div>
+
+        <div class="controls">
+          <div class="shoulders">
+            <button class="shoulder" data-key="L" aria-label="Lボタン">L</button>
+            <button class="shoulder" data-key="R" aria-label="Rボタン">R</button>
+          </div>
+          <div class="mid-controls">
+            <div class="dpad" aria-label="十字キー">
+              <button class="up" data-key="Up" aria-label="上">▲</button>
+              <button class="left" data-key="Left" aria-label="左">◀</button>
+              <span class="center"></span>
+              <button class="right" data-key="Right" aria-label="右">▶</button>
+              <button class="down" data-key="Down" aria-label="下">▼</button>
+            </div>
+            <div class="ab">
+              <button class="btn-b" data-key="B" aria-label="Bボタン">B</button>
+              <button class="btn-a" data-key="A" aria-label="Aボタン">A</button>
+            </div>
+          </div>
+          <div class="pills">
+            <button class="pill" data-key="Select">SELECT</button>
+            <button class="pill" data-key="Start">START</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="panels">
+        <section class="panel">
+          <h2>ROM読み込み</h2>
+          <div class="drop" id="drop">
+            <div class="dz-title">ここに ROM ファイルをドロップ</div>
+            <div class="dz-sub">対応拡張子: .gba / .agb / .bin / .gb / .gbc（最大32MB）／ ROMは端末の外に送信されません</div>
+          </div>
+          <p style="margin-top:10px">今回のファイル <span style="font-family:var(--mono); font-size:12px">Pocket_Monsters_-_Aka__Japan___SGB_Enhanced.gb</span>（ポケットモンスター 赤 / 512KB / MBC1）に対応しました。下のファイル選択ボタンから同じファイルを選ぶと、GBモードで自動起動します。</p>
+          <div class="pick-area">
+            <input type="file" id="fileInput" class="pick-input" aria-label="ROMファイルを選ぶ" />
+            <p class="pick-note">上のボタンをタップするとファイル選択が開きます（.gba / .gb / .gbc など）。iPhoneでは「ファイル」アプリや iCloud Drive から選べます。</p>
+          </div>
+          <div class="file-name" id="fileName" role="status">ファイル未選択</div>
+          <div class="btn-row">
+            <button class="btn" id="btnDemo">デモROMで試す</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="btnStart" disabled>▶ Start</button>
+            <button class="btn" id="btnPause" disabled>⏸ Pause</button>
+            <button class="btn" id="btnReset" disabled>↺ Reset</button>
+            <button class="btn" id="btnShot" disabled>📷 画面を保存</button>
+            <button class="btn" id="btnSound">🔊 サウンド ON</button>
+          </div>
+          <div class="ff-area" aria-label="倍速（早送り）">
+            <button class="ff-big" id="btnFFHold" disabled>⏩ 早送り（押している間だけ）</button>
+            <div class="ff-row">
+              <div class="ff-rate" role="group" aria-label="倍速の速さ">
+                <button id="btnFF2" disabled>×2</button>
+                <button id="btnFF4" disabled>×4</button>
+              </div>
+              <button class="btn" id="btnFFLatch" disabled>早送りを固定する</button>
+              <span class="ff-status" id="ffStatus" role="status">通常速度 ×1</span>
+            </div>
+            <p class="ff-note">大きなボタンを押している間だけ、選んだ倍率（×2 / ×4）で進みます。「固定」を押すと手を離しても早送りが続き、もう一度押すと通常速度に戻ります。倍速中は音が壊れないよう自動でミュートされます。キーボード: <b>F</b> を押している間 早送り / <b>G</b> で固定の切り替え。</p>
+          </div>
+          <div class="status-line" id="statusLine" role="status"></div>
+          <div class="save-head">セーブデータ</div>
+          <p class="save-info" id="saveInfo" role="status">ROMを読み込むと、ゲーム内で書いたセーブがこの端末のブラウザに自動保存され、ページを閉じても次に同じROMを開いたとき読み込まれます。</p>
+          <div class="btn-row">
+            <button class="btn" id="btnSaveNow" disabled>今すぐ保存</button>
+            <button class="btn" id="btnSaveExport" disabled>.savを書き出す</button>
+            <button class="btn" id="btnSaveImport" disabled>.savを読み込む</button>
+            <button class="btn" id="btnSaveDelete" disabled>セーブを消す</button>
+          </div>
+          <input type="file" id="saveInput" hidden aria-label="セーブデータファイルを選ぶ" />
+          <div class="save-head">ステートセーブ</div>
+          <p class="save-info" id="stateInfo" role="status">今いる場面そのものを丸ごと保存します（ゲーム内セーブの .sav とは別に保存されます）。ROMを読み込むと使えます。</p>
+          <div class="state-slots" id="stateSlots">
+            <div class="slot-row" data-slot="0">
+              <span class="slot-name">スロット 1</span>
+              <span class="slot-meta" id="stateMeta0">空き</span>
+              <button class="btn primary" data-state-save="0" disabled>保存</button>
+              <button class="btn" data-state-load="0" disabled>読込</button>
+              <button class="btn small" data-state-del="0" disabled>消す</button>
+            </div>
+            <div class="slot-row" data-slot="1">
+              <span class="slot-name">スロット 2</span>
+              <span class="slot-meta" id="stateMeta1">空き</span>
+              <button class="btn primary" data-state-save="1" disabled>保存</button>
+              <button class="btn" data-state-load="1" disabled>読込</button>
+              <button class="btn small" data-state-del="1" disabled>消す</button>
+            </div>
+            <div class="slot-row" data-slot="2">
+              <span class="slot-name">スロット 3</span>
+              <span class="slot-meta" id="stateMeta2">空き</span>
+              <button class="btn primary" data-state-save="2" disabled>保存</button>
+              <button class="btn" data-state-load="2" disabled>読込</button>
+              <button class="btn small" data-state-del="2" disabled>消す</button>
+            </div>
+          </div>
+          <p class="save-info">キーボード: <b>F5</b> でスロット1へクイックセーブ / <b>F7</b> でスロット1をクイックロード（ブラウザのリロードと競合する場合はボタンを使ってください）。ステートはROMごとに、この端末のブラウザに保存され、ページを閉じても残ります。</p>
+          <dl class="info">
+            <dt>ファイル</dt><dd id="infoFile">—</dd>
+            <dt>機種</dt><dd id="infoSys">—</dd>
+            <dt>タイトル</dt><dd id="infoTitle">—</dd>
+            <dt>ゲームコード</dt><dd id="infoCode">—</dd>
+            <dt>サイズ</dt><dd id="infoSize">—</dd>
+            <dt>状態</dt><dd id="infoState">停止中</dd>
+          </dl>
+        </section>
+
+        <section class="panel">
+          <h2>デバッグ表示</h2>
+          <div class="debug-grid">
+            <span class="k">PC</span><span class="v" id="dbgPC">0x00000000</span>
+            <span class="k">CPSR</span><span class="v" id="dbgCPSR">—</span>
+            <span class="k">命令数</span><span class="v" id="dbgIns">0</span>
+            <span class="k">FPS</span><span class="v" id="dbgFPS">0</span>
+            <span class="k">フレーム</span><span class="v" id="dbgFrame">0</span>
+            <span class="k">描画モード</span><span class="v" id="dbgMode">—</span>
+            <span class="k">DISPCNT</span><span class="v" id="dbgDisp">0x0000</span>
+            <span class="k">IE / IF</span><span class="v" id="dbgIRQ">0x0000 / 0x0000</span>
+            <span class="k">キー入力</span><span class="v" id="dbgKeys">—</span>
+            <span class="k">サイクル/frame</span><span class="v">280,896</span>
+          </div>
+          <p style="margin-top:12px">BIOSなしで <span style="font-family:var(--mono)">0x08000000</span> から直接起動します。割り込みは簡易BIOSスタブ経由でROM側ハンドラ（<span style="font-family:var(--mono)">0x03007FFC</span>）を呼びます。</p>
+        </section>
+
+        <section class="panel">
+          <h2>キーボード対応</h2>
+          <table class="keys">
+            <tr><td>↑ ↓ ← →</td><td>十字キー</td></tr>
+            <tr><td>X / K</td><td>Aボタン</td></tr>
+            <tr><td>Z / J</td><td>Bボタン</td></tr>
+            <tr><td>Enter</td><td>START</td></tr>
+            <tr><td>Shift</td><td>SELECT</td></tr>
+            <tr><td>A / S</td><td>L / Rボタン</td></tr>
+            <tr><td>Space</td><td>Start / Pause 切り替え</td></tr>
+            <tr><td>F5</td><td>クイックセーブ（スロット1へ保存）</td></tr>
+            <tr><td>F7</td><td>クイックロード（スロット1を読み込み）</td></tr>
+            <tr><td>F（押している間）</td><td>早送り（×2 / ×4、選択中の倍率）</td></tr>
+            <tr><td>G</td><td>早送りの固定 ON / OFF</td></tr>
+          </table>
+        </section>
+
+        <section class="panel">
+          <h2>対応状況（v0.7）</h2>
+          <ul class="notes">
+            <li>GB: 初代ゲームボーイ（LR35902 CPU / MBC1・MBC3 / 160×144 DMG描画 / タイマー・割り込み）— .gb / .gbc（DMG互換）に対応</li>
+            <li>CPU: ARM7TDMI（ARM / Thumb命令セット）</li>
+            <li>描画: Mode 0〜5（タイルBG・スプライト・Mode 3/4/5ビットマップ、アフィンBG・回転拡大縮小スプライト）</li>
+            <li>DMA（即時 / VBlank / HBlank）、タイマー×4、キー入力</li>
+            <li>割り込み: VBlank / HBlank / VCount / タイマー / DMA</li>
+            <li>SWI: VBlankIntrWait、Div、CpuSet、LZ77 / RL / Diff展開、BitUnPack、BG・OBJアフィン変換などをHLE実装</li>
+            <li>サウンド: GBA PSG 4ch（矩形波×2・波形・ノイズ）＋ Direct Sound（FIFO A/B、タイマー連動＋専用DMA補充）、GB PSG 4ch に対応。音はボタンやキーの操作後に有効になります</li>
+            <li>セーブ: FLASH / FLASH1M（128KB・バンク切替）対応。ファイアレッドの「1Mサブ基板」チェックを通過します</li>
+            <li>v0.7: ステートセーブ（スロット×3、ROMごとに端末へ保存、F5 / F7対応）と倍速（押している間だけ早送り＋×2 / ×4切り替え＋固定、倍速中は自動ミュート）を追加しました。ステートは .sav とは別の保存領域を使うので、ゲーム内セーブと混ざりません。読み込み時は実行中のフレームを一度止めてから復元します</li>
+            <li>v0.6: セーブデータを残せるようにしました。ゲーム内でセーブすると、この端末のブラウザにROMごとに自動保存され、ページを閉じて開き直しても同じROMを選べば続きから遊べます。GB側もResetでセーブが消えないよう実機のバッテリRAMと同じ扱いにしました。「.savを書き出す」でファイルとしてバックアップも取れます（ブラウザのデータを消すと自動保存分は消えるので、大事なセーブは書き出しがおすすめです）</li>
+            <li>v0.5: レポート（セーブ）中に画面が固まる問題を修正。ThumbのBL命令の前半と後半の間に割り込みが入ると飛び先が壊れていたのを、命令を分割せずに実行するよう直しました。実際のファイアレッドでレポートを最後まで書けることを確認済みです</li>
+            <li>未対応: BGウィンドウ・ブレンド（一部のみ）、モザイク</li>
+          </ul>
+          <p>市販ROMはタイトルによって動かないものがあります。動かないROMがあったら、タイトル名を教えてください。命令や描画を順に増やしていきます。</p>
+        </section>
+      </div>
+
+      <p class="foot">ROM・BIOSファイルはこのページに含まれていません。動作にはご自身で用意したROMファイルが必要です。ROM自体は保存・送信されません。セーブデータとステートセーブだけが、この端末のブラウザ内に保存されます。</p>
+    </div>
+
+<script>
+'use strict';
+/* ============================================================
+   GBA Emulator v0.1 — ARM7TDMI interpreter, memory map,
+   tile/bitmap video, DMA, timers, IRQ, SWI (HLE, no BIOS file)
+   ============================================================ */
+
+// ---------- Memory ----------
+const MEM = {
+  bios:  new Uint8Array(0x4000),
+  wramB: new Uint8Array(0x40000),   // 0x02000000 256KB
+  wramC: new Uint8Array(0x8000),    // 0x03000000 32KB
+  io:    new Uint8Array(0x400),     // 0x04000000
+  pal:   new Uint8Array(0x400),     // 0x05000000
+  vram:  new Uint8Array(0x18000),   // 0x06000000 96KB
+  oam:   new Uint8Array(0x400),     // 0x07000000
+  rom:   new Uint8Array(0x2000000), // 0x08000000 up to 32MB
+  sram:  new Uint8Array(0x20000),   // 0x0E000000 save media (up to 128KB flash)
+  romSize: 0,
+};
+
+// ---------- Save media: SRAM / Flash (FLASH_V / FLASH1M_V) ----------
+// Flash chips are not plain memory: the game identifies the chip via a
+// command protocol (unlock writes to 0x5555/0x2AAA, ID mode, sector
+// erase, single-byte program, bank switch for 128KB parts). Without it,
+// FireRed (FLASH1M_V103) fails its save check right after the title
+// screen and stops on the "1M sub-circuit board not installed" error.
+// Emulated device: Macronix MX29L010 (manufacturer 0xC2, device 0x09),
+// the standard FLASH1M part. Erases/programs complete instantly, which
+// the games' polling loops accept (first read-back already matches).
+const FLASH = {
+  present: false, size: 0x10000,
+  bank: 0, idMode: false, state: 0,
+  reset(){ this.bank = 0; this.idMode = false; this.state = 0; },
+};
+function sramRead(addr){
+  const off = addr & 0xFFFF;
+  if(FLASH.present){
+    if(FLASH.idMode && off < 2) return off === 0 ? 0xC2 : 0x09;
+    return MEM.sram[(FLASH.bank << 16) + off];
+  }
+  return MEM.sram[off];
+}
+function sramWrite(addr, val){
+  const off = addr & 0xFFFF;
+  if(!FLASH.present){ MEM.sram[off] = val & 0xFF; }
+  else flashCommand(off, val & 0xFF);
+  // Any save-media write (plain SRAM store, flash program/erase command)
+  // marks the save dirty; the persistence layer (defined with the UI)
+  // writes it to this device's browser storage shortly after.
+  if(typeof markSaveDirty === 'function') markSaveDirty();
+}
+function flashCommand(off, val){
+  // state: 0 idle, 1 got AA@5555, 2 got 55@2AAA (next write to 0x5555 is
+  // the command), 3 erase setup (expect unlock again), 4 got AA (erase),
+  // 5 got 55 (erase: next write is 0x30 sector / 0x10 chip), 6 program
+  // (next write is the data byte), 7 bank switch (next write to 0 = bank)
+  switch(FLASH.state){
+    case 0:
+      if(off === 0x5555 && val === 0xAA) FLASH.state = 1;
+      else if(val === 0xF0) FLASH.idMode = false;
+      break;
+    case 1:
+      FLASH.state = (off === 0x2AAA && val === 0x55) ? 2 : 0;
+      break;
+    case 2:
+      FLASH.state = 0;
+      if(off !== 0x5555) break;
+      if(val === 0x90) FLASH.idMode = true;
+      else if(val === 0xF0) FLASH.idMode = false;
+      else if(val === 0x80) FLASH.state = 3;
+      else if(val === 0xA0) FLASH.state = 6;
+      else if(val === 0xB0 && FLASH.size > 0x10000) FLASH.state = 7;
+      break;
+    case 3:
+      FLASH.state = (off === 0x5555 && val === 0xAA) ? 4 : 0;
+      break;
+    case 4:
+      FLASH.state = (off === 0x2AAA && val === 0x55) ? 5 : 0;
+      break;
+    case 5: {
+      FLASH.state = 0;
+      if(val === 0x30){ // erase 4KB sector in current bank
+        const base = (FLASH.bank << 16) + (off & 0xF000);
+        MEM.sram.fill(0xFF, base, base + 0x1000);
+      } else if(val === 0x10 && off === 0x5555){ // erase whole chip
+        MEM.sram.fill(0xFF, 0, FLASH.size);
+      }
+      break;
+    }
+    case 6: { // program one byte (flash can only clear bits)
+      const a = (FLASH.bank << 16) + off;
+      MEM.sram[a] = MEM.sram[a] & val;
+      FLASH.state = 0;
+      break;
+    }
+    case 7:
+      if(off === 0x0000) FLASH.bank = val & 1;
+      FLASH.state = 0;
+      break;
+    default:
+      FLASH.state = 0;
+  }
+}
+
+function regionOf(addr){
+  switch(addr >>> 24){
+    case 0x00: return MEM.bios;
+    case 0x02: return MEM.wramB;
+    case 0x03: return MEM.wramC;
+    case 0x04: return MEM.io;
+    case 0x05: return MEM.pal;
+    case 0x06: return MEM.vram;
+    case 0x07: return MEM.oam;
+    case 0x0E: case 0x0F: return MEM.sram;
+    default:   return MEM.rom; // 0x08-0x0D
+  }
+}
+function offsetOf(addr){
+  const r = addr >>> 24;
+  if(r === 0x00) return addr & 0x3FFF;
+  if(r === 0x02) return addr & 0x3FFFF;
+  if(r === 0x03) return addr & 0x7FFF;
+  if(r === 0x04) return addr & 0x3FF;
+  if(r === 0x05) return addr & 0x3FF;
+  if(r === 0x06){ let o = addr & 0x1FFFF; if(o >= 0x18000) o -= 0x8000; return o; }
+  if(r === 0x07) return addr & 0x3FF;
+  if(r >= 0x08 && r <= 0x0D) return addr & 0x1FFFFFF;
+  return addr & 0xFFFF;
+}
+function memR8(addr){
+  addr = addr >>> 0;
+  const r = addr >>> 24;
+  switch(r){
+    case 0x02: return MEM.wramB[addr & 0x3FFFF];
+    case 0x03: return MEM.wramC[addr & 0x7FFF];
+    case 0x04: return MEM.io[addr & 0x3FF];
+    case 0x05: return MEM.pal[addr & 0x3FF];
+    case 0x06: { let o = addr & 0x1FFFF; if(o >= 0x18000) o -= 0x8000; return MEM.vram[o]; }
+    case 0x07: return MEM.oam[addr & 0x3FF];
+    case 0x00: return MEM.bios[addr & 0x3FFF];
+    case 0x0E: case 0x0F: return sramRead(addr);
+    default: { const o = addr & 0x1FFFFFF; return o < MEM.romSize ? MEM.rom[o] : 0; }
+  }
+}
+function memR16(addr){
+  addr = addr >>> 0;
+  const r = addr >>> 24;
+  if(r >= 0x08 && r <= 0x0D){
+    const o = addr & 0x1FFFFFF, a = MEM.rom;
+    if(o + 1 < MEM.romSize) return (a[o] | (a[o + 1] << 8)) >>> 0;
+    return (memR8(addr) | (memR8(addr + 1) << 8)) >>> 0;
+  }
+  if(r === 0x02){ const o = addr & 0x3FFFF, a = MEM.wramB; return (a[o] | (a[o + 1] << 8)) >>> 0; }
+  if(r === 0x03){ const o = addr & 0x7FFF, a = MEM.wramC; return (a[o] | (a[o + 1] << 8)) >>> 0; }
+  if(r === 0x04){ const o = addr & 0x3FF, a = MEM.io; return (a[o] | (a[o + 1] << 8)) >>> 0; }
+  return (memR8(addr) | (memR8(addr + 1) << 8)) >>> 0;
+}
+function memR32(addr){
+  addr = addr >>> 0;
+  const r = addr >>> 24;
+  if(r >= 0x08 && r <= 0x0D){
+    const o = addr & 0x1FFFFFF, a = MEM.rom;
+    if(o + 3 < MEM.romSize) return (a[o] | (a[o + 1] << 8) | (a[o + 2] << 16) | (a[o + 3] << 24)) >>> 0;
+  } else if(r === 0x02){ const o = addr & 0x3FFFF, a = MEM.wramB; return (a[o] | (a[o + 1] << 8) | (a[o + 2] << 16) | (a[o + 3] << 24)) >>> 0; }
+  else if(r === 0x03){ const o = addr & 0x7FFF, a = MEM.wramC; return (a[o] | (a[o + 1] << 8) | (a[o + 2] << 16) | (a[o + 3] << 24)) >>> 0; }
+  else if(r === 0x04){ const o = addr & 0x3FF, a = MEM.io; return (a[o] | (a[o + 1] << 8) | (a[o + 2] << 16) | (a[o + 3] << 24)) >>> 0; }
+  else if(r === 0x06){ let o = addr & 0x1FFFF; if(o >= 0x18000) o -= 0x8000; const a = MEM.vram; return (a[o] | (a[o + 1] << 8) | (a[o + 2] << 16) | (a[o + 3] << 24)) >>> 0; }
+  return (memR8(addr) | (memR8(addr + 1) << 8) | (memR8(addr + 2) << 16) | (memR8(addr + 3) << 24)) >>> 0;
+}
+function ioWriteHook(addr, size){
+  // addr is absolute IO address, value already stored in MEM.io
+  const off = addr & 0x3FF;
+  if(off >= 0x60 && off <= 0x88 && typeof apuRegWriteGBA === 'function') apuRegWriteGBA(off, size);
+  // IF: writing 1s clears bits
+  if(off >= 0x202 && off < 0x204){
+    // handled in memW* before store; see below
+  }
+  if(size >= 2){
+    // Timer reload values (TMxCNT_L write = reload, read = counter)
+    if(off === 0x100 || off === 0x104 || off === 0x108 || off === 0x10C) TIMER_RELOAD[(off - 0x100) / 4] = ioR16(addr);
+    // DMA control H
+    if(off === 0xBA || off === 0xC6 || off === 0xD2 || off === 0xDE) dmaOnControlWrite((off - 0xBA) / 12);
+    // Timer control
+    if(off === 0x102 || off === 0x106 || off === 0x10A || off === 0x10E) timerOnControlWrite((off - 0x102) / 4);
+    // Affine BG reference points -> internal refs
+    if(off === 0x28 || off === 0x2A){ VIDEO.refX[0] = sign28(ioR32(0x04000028)); VIDEO.irefX[0] = VIDEO.refX[0]; }
+    if(off === 0x2C || off === 0x2E){ VIDEO.refY[0] = sign28(ioR32(0x0400002C)); VIDEO.irefY[0] = VIDEO.refY[0]; }
+    if(off === 0x38 || off === 0x3A){ VIDEO.refX[1] = sign28(ioR32(0x04000038)); VIDEO.irefX[1] = VIDEO.refX[1]; }
+    if(off === 0x3C || off === 0x3E){ VIDEO.refY[1] = sign28(ioR32(0x0400003C)); VIDEO.irefY[1] = VIDEO.refY[1]; }
+  }
+  if(off === 0x301 && MEM.io[0x301] !== 0x80){ CPU.halted = true; CPU.haltMask = 0xFFFF; }
+}
+function memW8(addr, val){
+  addr = addr >>> 0; val &= 0xFF;
+  const r = addr >>> 24;
+  switch(r){
+    case 0x02: MEM.wramB[addr & 0x3FFFF] = val; return;
+    case 0x03: MEM.wramC[addr & 0x7FFF] = val; return;
+    case 0x04: {
+      const o = addr & 0x3FF;
+      if(o >= 0xA0 && o < 0xA8 && typeof apuFifoPush === 'function'){ apuFifoPush(o >= 0xA4, val); return; } // SOUND FIFO A/B
+      if(o === 0x202){ MEM.io[0x202] &= (~val) & 0xFF; return; }
+      if(o === 0x203){ MEM.io[0x203] &= (~val) & 0xFF; return; }
+      MEM.io[o] = val; ioWriteHook(addr, 1); return;
+    }
+    case 0x06: { // VRAM: byte duplicated into halfword
+      let o = addr & 0x1FFFF; if(o >= 0x18000) o -= 0x8000; o &= ~1;
+      MEM.vram[o] = val; MEM.vram[o + 1] = val; return;
+    }
+    case 0x0E: case 0x0F: sramWrite(addr, val); return;
+    default: return; // ROM/BIOS read-only; PAL/OAM byte writes ignored
+  }
+}
+function memW16(addr, val){
+  addr = (addr & ~1) >>> 0; val &= 0xFFFF;
+  const r = addr >>> 24;
+  const lo = val & 0xFF, hi = (val >> 8) & 0xFF;
+  switch(r){
+    case 0x02: { const o = addr & 0x3FFFF; MEM.wramB[o] = lo; MEM.wramB[o + 1] = hi; return; }
+    case 0x03: { const o = addr & 0x7FFF; MEM.wramC[o] = lo; MEM.wramC[o + 1] = hi; return; }
+    case 0x04: {
+      const o = addr & 0x3FF;
+      if(o >= 0xA0 && o < 0xA8 && typeof apuFifoPush === 'function'){ apuFifoPush(o >= 0xA4, lo); apuFifoPush(o >= 0xA4, hi); return; } // SOUND FIFO A/B
+      if(o === 0x202){ MEM.io[0x202] &= (~lo) & 0xFF; MEM.io[0x203] &= (~hi) & 0xFF; return; }
+      MEM.io[o] = lo; MEM.io[o + 1] = hi; ioWriteHook(addr, 2); return;
+    }
+    case 0x05: { const o = addr & 0x3FF; MEM.pal[o] = lo; MEM.pal[o + 1] = hi; return; }
+    case 0x06: { let o = addr & 0x1FFFF; if(o >= 0x18000) o -= 0x8000; MEM.vram[o] = lo; MEM.vram[o + 1] = hi; return; }
+    case 0x07: { const o = addr & 0x3FF; MEM.oam[o] = lo; MEM.oam[o + 1] = hi; return; }
+    case 0x0E: case 0x0F: sramWrite(addr, lo); return;
+    default: return;
+  }
+}
+function memW32(addr, val){
+  addr = (addr & ~3) >>> 0; val = val >>> 0;
+  const r = addr >>> 24;
+  if(r === 0x04){ memW16(addr, val & 0xFFFF); memW16(addr + 2, (val >>> 16) & 0xFFFF); return; }
+  const b0 = val & 0xFF, b1 = (val >> 8) & 0xFF, b2 = (val >> 16) & 0xFF, b3 = (val >>> 24) & 0xFF;
+  switch(r){
+    case 0x02: { const o = addr & 0x3FFFF, a = MEM.wramB; a[o] = b0; a[o + 1] = b1; a[o + 2] = b2; a[o + 3] = b3; return; }
+    case 0x03: { const o = addr & 0x7FFF, a = MEM.wramC; a[o] = b0; a[o + 1] = b1; a[o + 2] = b2; a[o + 3] = b3; return; }
+    case 0x05: { const o = addr & 0x3FF, a = MEM.pal; a[o] = b0; a[o + 1] = b1; a[o + 2] = b2; a[o + 3] = b3; return; }
+    case 0x06: { let o = addr & 0x1FFFF; if(o >= 0x18000) o -= 0x8000; const a = MEM.vram; a[o] = b0; a[o + 1] = b1; a[o + 2] = b2; a[o + 3] = b3; return; }
+    case 0x07: { const o = addr & 0x3FF, a = MEM.oam; a[o] = b0; a[o + 1] = b1; a[o + 2] = b2; a[o + 3] = b3; return; }
+    case 0x0E: case 0x0F: sramWrite(addr, b0); return;
+    default: return;
+  }
+}
+function ioR16(a){ const o = a & 0x3FF; return (MEM.io[o] | (MEM.io[o + 1] << 8)) >>> 0; }
+function ioR32(a){ const o = a & 0x3FF; return (MEM.io[o] | (MEM.io[o + 1] << 8) | (MEM.io[o + 2] << 16) | (MEM.io[o + 3] << 24)) >>> 0; }
+function ioW16(a, v){ memW16(a, v); }
+function setIF(bits){
+  const cur = ioR16(0x04000202);
+  MEM.io[0x202] = (cur | bits) & 0xFF; MEM.io[0x203] = ((cur | bits) >> 8) & 0xFF;
+}
+function sign28(v){ v &= 0x0FFFFFFF; return (v & 0x08000000) ? (v - 0x10000000) : v; }
+
+// ---------- CPU ----------
+const MODE_USR=0x10, MODE_FIQ=0x11, MODE_IRQ=0x12, MODE_SVC=0x13, MODE_ABT=0x17, MODE_UND=0x1B, MODE_SYS=0x1F;
+const CPU = {
+  r: new Uint32Array(16),
+  cpsr: 0x1F,
+  // banked storage
+  r13: {}, r14: {}, spsr: {},
+  r8fiq: new Uint32Array(5), r13fiq: 0, r14fiq: 0, spsrFiq: 0,
+  pc: 0, instrAddr: 0, thumb: false,
+  cycles: 0, instructions: 0, frames: 0,
+  halted: false, haltMask: 0,
+  running: false,
+};
+CPU.r13[MODE_USR] = 0x03007F00; CPU.r13[MODE_SYS] = 0x03007F00;
+CPU.r13[MODE_IRQ] = 0x03007FA0; CPU.r13[MODE_SVC] = 0x03007FE0;
+CPU.r13[MODE_FIQ] = 0x03007F00; CPU.r13[MODE_ABT] = 0x03007F00; CPU.r13[MODE_UND] = 0x03007F00;
+CPU.r14[MODE_USR] = 0; CPU.r14[MODE_SYS] = 0;
+
+function flagN(){ return (CPU.cpsr >>> 31) & 1; }
+function flagZ(){ return (CPU.cpsr >>> 30) & 1; }
+function flagC(){ return (CPU.cpsr >>> 29) & 1; }
+function flagV(){ return (CPU.cpsr >>> 28) & 1; }
+function setNZ(v){ CPU.cpsr = (CPU.cpsr & 0x3FFFFFFF) | (v & 0x80000000) | (v === 0 ? 0x40000000 : 0); }
+function setNZC(v, c){ setNZ(v); CPU.cpsr = (CPU.cpsr & 0xDFFFFFFF) | (c ? 0x20000000 : 0); }
+function setNZCV(v, c, ov){ setNZC(v, c); CPU.cpsr = (CPU.cpsr & 0xEFFFFFFF) | (ov ? 0x10000000 : 0); }
+function curMode(){ return CPU.cpsr & 0x1F; }
+function getSPSR(){ const m = curMode(); return (m === MODE_FIQ) ? CPU.spsrFiq : (CPU.spsr[m] || 0x10); }
+function setSPSR(v){ const m = curMode(); if(m === MODE_FIQ) CPU.spsrFiq = v >>> 0; else CPU.spsr[m] = v >>> 0; }
+
+function switchMode(newMode){
+  const old = curMode();
+  if(old === newMode) return;
+  // save current banked regs
+  if(old === MODE_FIQ){
+    for(let i = 0; i < 5; i++) CPU.r8fiq[i] = CPU.r[8 + i];
+    CPU.r13fiq = CPU.r[13]; CPU.r14fiq = CPU.r[14];
+  } else {
+    CPU.r13[old] = CPU.r[13]; CPU.r14[old] = CPU.r[14];
+    if(old === MODE_SYS) { CPU.r13[MODE_USR] = CPU.r[13]; CPU.r14[MODE_USR] = CPU.r[14]; }
+  }
+  // load new banked regs
+  if(newMode === MODE_FIQ){
+    for(let i = 0; i < 5; i++) CPU.r[8 + i] = CPU.r8fiq[i];
+    CPU.r[13] = CPU.r13fiq; CPU.r[14] = CPU.r14fiq;
+  } else if(newMode === MODE_USR || newMode === MODE_SYS){
+    CPU.r[13] = CPU.r13[MODE_USR]; CPU.r[14] = CPU.r14[MODE_USR] || 0;
+  } else {
+    CPU.r[13] = CPU.r13[newMode] || 0x03007F00; CPU.r[14] = CPU.r14[newMode] || 0;
+  }
+  CPU.cpsr = (CPU.cpsr & ~0x1F) | newMode;
+}
+function setCPSR(v, mask){
+  // mask: 4 nibbles (f,s,x,c) booleans packed in bits 19,18,17,16 of maskWord — here pass field bitmask 0..15
+  let nv = CPU.cpsr;
+  if(mask & 1){ // control byte (mode change only in privileged mode)
+    if((CPU.cpsr & 0x1F) !== MODE_USR){ switchMode(v & 0x1F); }
+    nv = CPU.cpsr;
+    nv = (nv & 0xFFFFFF00) | (v & 0xFF);
+    CPU.cpsr = nv;
+    CPU.thumb = !!(v & 0x20);
+    nv = CPU.cpsr;
+  }
+  if(mask & 2) nv = (nv & 0xFFFF00FF) | (v & 0x0000FF00);
+  if(mask & 4) nv = (nv & 0xFF00FFFF) | (v & 0x00FF0000);
+  if(mask & 8) nv = (nv & 0x00FFFFFF) | (v & 0xFF000000);
+  CPU.cpsr = nv >>> 0;
+  CPU.thumb = !!(CPU.cpsr & 0x20);
+}
+function condOk(cond){
+  const n = flagN(), z = flagZ(), c = flagC(), v = flagV();
+  switch(cond){
+    case 0x0: return z === 1; case 0x1: return z === 0;
+    case 0x2: return c === 1; case 0x3: return c === 0;
+    case 0x4: return n === 1; case 0x5: return n === 0;
+    case 0x6: return v === 1; case 0x7: return v === 0;
+    case 0x8: return c === 1 && z === 0; case 0x9: return c === 0 || z === 1;
+    case 0xA: return n === v; case 0xB: return n !== v;
+    case 0xC: return z === 0 && n === v; case 0xD: return z === 1 || n !== v;
+    case 0xE: return true; default: return false;
+  }
+}
+function ror32(v, s){ s &= 31; return s ? (((v >>> s) | (v << (32 - s))) >>> 0) : (v >>> 0); }
+let SH_CARRY = 0;
+function shiftVal(val, type, amount){
+  // returns result; carry-out is left in SH_CARRY
+  const carry = flagC();
+  val = val >>> 0;
+  if(amount === 0){
+    if(type === 3){ SH_CARRY = val & 1; return ((val >>> 1) | (carry << 31)) >>> 0; } // RRX
+    SH_CARRY = carry; return val;
+  }
+  switch(type){
+    case 0: // LSL
+      if(amount >= 32){ SH_CARRY = amount === 32 ? (val & 1) : 0; return 0; }
+      SH_CARRY = (val >>> (32 - amount)) & 1; return (val << amount) >>> 0;
+    case 1: // LSR
+      if(amount >= 32){ SH_CARRY = amount === 32 ? ((val >>> 31) & 1) : 0; return 0; }
+      SH_CARRY = (val >>> (amount - 1)) & 1; return val >>> amount;
+    case 2: { // ASR
+      if(amount >= 32){ const s = (val >>> 31) & 1; SH_CARRY = s; return s ? 0xFFFFFFFF : 0; }
+      SH_CARRY = (val >>> (amount - 1)) & 1; return ((val | 0) >> amount) >>> 0;
+    }
+    default: { // ROR
+      const a = amount & 31;
+      if(a === 0){ SH_CARRY = (val >>> 31) & 1; return val; }
+      SH_CARRY = (val >>> (a - 1)) & 1; return ror32(val, a);
+    }
+  }
+}
+function getReg(i){ return i === 15 ? ((CPU.instrAddr + (CPU.thumb ? 4 : 8)) >>> 0) : CPU.r[i]; }
+function setReg(i, v){
+  v = v >>> 0;
+  if(i === 15){ CPU.pc = CPU.thumb ? (v & ~1) : (v & ~3); CPU.branched = true; if(CPU.thumb) CPU.pc = v & ~1; }
+  else CPU.r[i] = v;
+}
+</script>
+
+<script>
+'use strict';
+// ---------- ARM instruction execution ----------
+CPU.branched = false;
+
+function aluOp(opcode, a, b, shCarry, sBit){
+  let res = 0, carry = flagC(), ov = flagV(), logical = false;
+  switch(opcode){
+    case 0x0: res = a & b; logical = true; break;                    // AND
+    case 0x1: res = a ^ b; logical = true; break;                    // EOR
+    case 0x2: { const r = (a - b); res = r >>> 0; carry = a >= b ? 1 : 0; ov = ((a ^ b) & (a ^ res)) >>> 31 & 1; break; } // SUB
+    case 0x3: { const r = (b - a); res = r >>> 0; carry = b >= a ? 1 : 0; ov = ((b ^ a) & (b ^ res)) >>> 31 & 1; break; } // RSB
+    case 0x4: { const r = a + b; res = r >>> 0; carry = r > 0xFFFFFFFF ? 1 : 0; ov = (~(a ^ b) & (a ^ res)) >>> 31 & 1; break; } // ADD
+    case 0x5: { const r = a + b + flagC(); res = r >>> 0; carry = r > 0xFFFFFFFF ? 1 : 0; ov = (~(a ^ b) & (a ^ res)) >>> 31 & 1; break; } // ADC
+    case 0x6: { const bb = b + (flagC() ? 0 : 1); const r = a - bb; res = r >>> 0; carry = a >= bb ? 1 : 0; ov = ((a ^ bb) & (a ^ res)) >>> 31 & 1; break; } // SBC
+    case 0x7: { const aa = a + (flagC() ? 0 : 1); const r = b - aa; res = r >>> 0; carry = b >= aa ? 1 : 0; ov = ((b ^ aa) & (b ^ res)) >>> 31 & 1; break; } // RSC
+    case 0x8: res = a & b; logical = true; break;                    // TST
+    case 0x9: res = a ^ b; logical = true; break;                    // TEQ
+    case 0xA: { const r = a - b; res = r >>> 0; carry = a >= b ? 1 : 0; ov = ((a ^ b) & (a ^ res)) >>> 31 & 1; break; } // CMP
+    case 0xB: { const r = a + b; res = r >>> 0; carry = r > 0xFFFFFFFF ? 1 : 0; ov = (~(a ^ b) & (a ^ res)) >>> 31 & 1; break; } // CMN
+    case 0xC: res = a | b; logical = true; break;                    // ORR
+    case 0xD: res = b; logical = true; break;                        // MOV
+    case 0xE: res = a & ~b; logical = true; break;                   // BIC
+    case 0xF: res = ~b; logical = true; break;                       // MVN
+  }
+  res = res >>> 0;
+  if(sBit){
+    if(logical) setNZC(res, shCarry);
+    else setNZCV(res, carry, ov);
+  }
+  return res;
+}
+
+function execARM(op){
+  CPU.branched = false;
+  const cond = op >>> 28;
+  if(cond !== 0xE){
+    const f = CPU.cpsr;
+    const fn = (f >>> 31) & 1, fz = (f >>> 30) & 1, fc = (f >>> 29) & 1, fv = (f >>> 28) & 1;
+    let ok;
+    switch(cond){
+      case 0x0: ok = fz === 1; break; case 0x1: ok = fz === 0; break;
+      case 0x2: ok = fc === 1; break; case 0x3: ok = fc === 0; break;
+      case 0x4: ok = fn === 1; break; case 0x5: ok = fn === 0; break;
+      case 0x6: ok = fv === 1; break; case 0x7: ok = fv === 0; break;
+      case 0x8: ok = fc === 1 && fz === 0; break; case 0x9: ok = fc === 0 || fz === 1; break;
+      case 0xA: ok = fn === fv; break; case 0xB: ok = fn !== fv; break;
+      case 0xC: ok = fz === 0 && fn === fv; break; case 0xD: ok = fz === 1 || fn !== fv; break;
+      default: ok = false;
+    }
+    if(!ok) return;
+  }
+  const pcA = CPU.instrAddr;
+
+  // BX
+  if((op & 0x0FFFFFF0) === 0x012FFF10){
+    const target = CPU.r[op & 0xF] >>> 0;
+    CPU.thumb = !!(target & 1);
+    CPU.cpsr = (CPU.cpsr & ~0x20) | (CPU.thumb ? 0x20 : 0);
+    CPU.pc = target & (CPU.thumb ? ~1 : ~3);
+    CPU.branched = true; return;
+  }
+  // SWI
+  if((op & 0x0F000000) === 0x0F000000){ handleSWI((op >>> 0) & 0xFFFFFF); if(!CPU.branched) CPU.pc = pcA + 4, CPU.branched = true; return; }
+  // MRS
+  if((op & 0x0FBF0FFF) === 0x010F0000){
+    const rd = (op >> 12) & 0xF;
+    setReg(rd, (op & 0x00400000) ? getSPSR() : CPU.cpsr);
+    return;
+  }
+  // MSR (register / immediate)
+  if((op & 0x0DB0F000) === 0x0120F000 || (op & 0x0DB0F000) === 0x0320F000){
+    const toSpsr = !!(op & 0x00400000);
+    let val;
+    if(op & 0x02000000){ const imm8 = op & 0xFF, rot = ((op >> 8) & 0xF) * 2; val = ror32(imm8, rot); }
+    else val = CPU.r[op & 0xF];
+    const fields = (op >> 16) & 0xF;
+    if(toSpsr){
+      let nv = getSPSR();
+      if(fields & 1) nv = (nv & 0xFFFFFF00) | (val & 0xFF);
+      if(fields & 2) nv = (nv & 0xFFFF00FF) | (val & 0xFF00);
+      if(fields & 4) nv = (nv & 0xFF00FFFF) | (val & 0xFF0000);
+      if(fields & 8) nv = (nv & 0x00FFFFFF) | (val & 0xFF000000);
+      setSPSR(nv >>> 0);
+    } else {
+      setCPSR(val >>> 0, fields);
+      if(fields & 1 && CPU.r[15] !== undefined){ /* mode/thumb may have changed */ }
+    }
+    return;
+  }
+  // Multiply (MUL/MLA)
+  if((op & 0x0FC000F0) === 0x00000090){
+    const rd = (op >> 16) & 0xF, rn = (op >> 12) & 0xF, rs = (op >> 8) & 0xF, rm = op & 0xF;
+    let res = Math.imul(CPU.r[rm], CPU.r[rs]) >>> 0;
+    if(op & 0x00200000) res = (res + CPU.r[rn]) >>> 0; // MLA
+    setReg(rd, res);
+    if(op & 0x00100000) setNZC(res, flagC());
+    CPU.cycles += 2; return;
+  }
+  // Multiply long
+  if((op & 0x0F8000F0) === 0x00800090){
+    const signed = !!(op & 0x00400000), acc = !!(op & 0x00200000), sBit = !!(op & 0x00100000);
+    const rdHi = (op >> 16) & 0xF, rdLo = (op >> 12) & 0xF, rs = (op >> 8) & 0xF, rm = op & 0xF;
+    let prod;
+    if(signed) prod = BigInt(CPU.r[rm] | 0) * BigInt(CPU.r[rs] | 0);
+    else prod = BigInt(CPU.r[rm] >>> 0) * BigInt(CPU.r[rs] >>> 0);
+    if(acc){
+      let existing = (BigInt(CPU.r[rdHi] >>> 0) << 32n) | BigInt(CPU.r[rdLo] >>> 0);
+      if(signed && (CPU.r[rdHi] & 0x80000000)) existing -= (1n << 64n);
+      prod = prod + existing;
+    }
+    const lo = Number(prod & 0xFFFFFFFFn) >>> 0;
+    const hi = Number((prod >> 32n) & 0xFFFFFFFFn) >>> 0;
+    CPU.r[rdLo] = lo; setReg(rdHi, hi);
+    if(rdHi === 15) {} else CPU.r[rdHi] = hi;
+    if(sBit){ CPU.cpsr = (CPU.cpsr & 0x3FFFFFFF) | (hi & 0x80000000) | ((hi === 0 && lo === 0) ? 0x40000000 : 0); }
+    CPU.cycles += 3; return;
+  }
+  // SWP
+  if((op & 0x0FB00FF0) === 0x01000090){
+    const rn = (op >> 16) & 0xF, rd = (op >> 12) & 0xF, rm = op & 0xF;
+    const addr = CPU.r[rn];
+    if(op & 0x00400000){ const old = memR8(addr); memW8(addr, CPU.r[rm] & 0xFF); setReg(rd, old); }
+    else { const old = memR32(addr & ~3); memW32(addr, CPU.r[rm]); setReg(rd, ror32(old, (addr & 3) * 8)); }
+    CPU.cycles += 2; return;
+  }
+
+  const cat = (op >> 25) & 0x7;
+  if(cat === 0 || cat === 1){
+    // Halfword / signed transfer (cat 0 with bits 7,4 set and bits 6-5 != 0)
+    if(cat === 0 && (op & 0x90) === 0x90 && ((op >> 5) & 0x3) !== 0){
+      execHalfword(op); return;
+    }
+    if(cat === 0 && (op & 0x90) === 0x90 && ((op >> 5) & 0x3) === 0){
+      // could be multiply handled above; unknown -> NOP
+      return;
+    }
+    // Data processing
+    execDataProcFast(op); return;
+  }
+  if(cat === 2 || cat === 3){
+    if(cat === 3 && (op & 0x10)) return; // undefined reg-offset variant w/ bit4
+    execLoadStore(op); return;
+  }
+  if(cat === 4){ execBlock(op); return; }
+  if(cat === 5){
+    let off = op & 0xFFFFFF;
+    if(off & 0x800000) off -= 0x1000000;
+    const target = (pcA + 8 + off * 4) >>> 0;
+    if(op & 0x01000000) CPU.r[14] = (pcA + 4) >>> 0; // BL
+    CPU.pc = target; CPU.branched = true; return;
+  }
+  // cat 6/7: coprocessor -> NOP
+}
+
+function shifterOperand(op){
+  // returns operand value; shifter carry-out is left in SH_CARRY
+  if(op & 0x02000000){
+    const imm8 = op & 0xFF, rot = ((op >> 8) & 0xF) * 2;
+    const val = ror32(imm8, rot);
+    SH_CARRY = rot === 0 ? flagC() : ((val >>> 31) & 1);
+    return val;
+  }
+  const rm = op & 0xF;
+  let base = (rm === 15) ? ((CPU.instrAddr + 8) >>> 0) : CPU.r[rm];
+  const type = (op >> 5) & 0x3;
+  if(op & 0x10){
+    const rs = (op >> 8) & 0xF;
+    const amount = CPU.r[rs] & 0xFF;
+    if(rm === 15) base = (CPU.instrAddr + 12) >>> 0;
+    if(amount === 0){ SH_CARRY = flagC(); return base; }
+    return shiftVal(base, type, amount);
+  }
+  const amount = (op >> 7) & 0x1F;
+  if(amount === 0 && type === 0){ SH_CARRY = flagC(); return base; }
+  // imm shift of 0 means 32 for LSR/ASR, RRX for ROR
+  if(type === 3 && amount === 0) return shiftVal(base, 3, 0);
+  return shiftVal(base, type, amount === 0 ? 32 : amount);
+}
+
+function execDataProcFast(op){
+  const opcode = (op >> 21) & 0xF;
+  const sBit = (op >> 20) & 1;
+  const rn = (op >> 16) & 0xF, rd = (op >> 12) & 0xF;
+  let cpsr = CPU.cpsr;
+  const oldC = (cpsr >>> 29) & 1;
+  let b, shC = oldC;
+  if(op & 0x02000000){
+    const imm8 = op & 0xFF, rot = ((op >> 8) & 0xF) * 2;
+    b = rot === 0 ? imm8 : ror32(imm8, rot);
+    if(rot !== 0) shC = (b >>> 31) & 1;
+  } else {
+    const rm = op & 0xF;
+    b = rm === 15 ? ((CPU.instrAddr + 8) >>> 0) : CPU.r[rm];
+    const type = (op >> 5) & 0x3;
+    if(op & 0x10){
+      const amount = CPU.r[(op >> 8) & 0xF] & 0xFF;
+      if(rm === 15) b = (CPU.instrAddr + 12) >>> 0;
+      if(amount !== 0){ b = shiftVal(b, type, amount); shC = SH_CARRY; }
+    } else {
+      const amount = (op >> 7) & 0x1F;
+      if(amount === 0 && type === 0){ /* no shift */ }
+      else if(type === 3 && amount === 0){ b = shiftVal(b, 3, 0); shC = SH_CARRY; }
+      else { b = shiftVal(b, type, amount === 0 ? 32 : amount); shC = SH_CARRY; }
+    }
+  }
+  let a = rn === 15 ? ((CPU.instrAddr + 8) >>> 0) : CPU.r[rn];
+  if(!(op & 0x02000000) && (op & 0x10) && rn === 15) a = (CPU.instrAddr + 12) >>> 0;
+  a = a >>> 0; b = b >>> 0;
+  let res = 0, carry = oldC, ov = (cpsr >>> 28) & 1, logical = false;
+  switch(opcode){
+    case 0x0: res = a & b; logical = true; break;
+    case 0x1: res = a ^ b; logical = true; break;
+    case 0x2: res = (a - b) >>> 0; carry = a >= b ? 1 : 0; ov = ((a ^ b) & (a ^ res)) >>> 31 & 1; break;
+    case 0x3: res = (b - a) >>> 0; carry = b >= a ? 1 : 0; ov = ((b ^ a) & (b ^ res)) >>> 31 & 1; break;
+    case 0x4: { const r = a + b; res = r >>> 0; carry = r > 0xFFFFFFFF ? 1 : 0; ov = (~(a ^ b) & (a ^ res)) >>> 31 & 1; break; }
+    case 0x5: { const r = a + b + oldC; res = r >>> 0; carry = r > 0xFFFFFFFF ? 1 : 0; ov = (~(a ^ b) & (a ^ res)) >>> 31 & 1; break; }
+    case 0x6: { const bb = b + (oldC ? 0 : 1); res = (a - bb) >>> 0; carry = a >= bb ? 1 : 0; ov = ((a ^ bb) & (a ^ res)) >>> 31 & 1; break; }
+    case 0x7: { const aa = a + (oldC ? 0 : 1); res = (b - aa) >>> 0; carry = b >= aa ? 1 : 0; ov = ((b ^ aa) & (b ^ res)) >>> 31 & 1; break; }
+    case 0x8: res = a & b; logical = true; break;
+    case 0x9: res = a ^ b; logical = true; break;
+    case 0xA: res = (a - b) >>> 0; carry = a >= b ? 1 : 0; ov = ((a ^ b) & (a ^ res)) >>> 31 & 1; break;
+    case 0xB: { const r = a + b; res = r >>> 0; carry = r > 0xFFFFFFFF ? 1 : 0; ov = (~(a ^ b) & (a ^ res)) >>> 31 & 1; break; }
+    case 0xC: res = a | b; logical = true; break;
+    case 0xD: res = b; logical = true; break;
+    case 0xE: res = a & ~b; logical = true; break;
+    case 0xF: res = ~b; logical = true; break;
+  }
+  res = res >>> 0;
+  if(sBit){
+    if(logical){
+      cpsr = (cpsr & 0x3FFFFFFF) | (res & 0x80000000) | (res === 0 ? 0x40000000 : 0);
+      cpsr = (cpsr & 0xDFFFFFFF) | (shC ? 0x20000000 : 0);
+    } else {
+      cpsr = (cpsr & 0x0FFFFFFF) | (res & 0x80000000) | (res === 0 ? 0x40000000 : 0) | (carry ? 0x20000000 : 0) | (ov ? 0x10000000 : 0);
+    }
+    CPU.cpsr = cpsr >>> 0;
+  }
+  if(opcode >= 0x8 && opcode <= 0xB) return; // TST/TEQ/CMP/CMN
+  if(rd === 15){
+    if(sBit){
+      const spsr = getSPSR();
+      CPU.pc = res & ~3; CPU.branched = true;
+      setCPSR(spsr, 0xF);
+      CPU.thumb = !!(CPU.cpsr & 0x20);
+      if(CPU.thumb) CPU.pc = res & ~1;
+    } else {
+      CPU.pc = res & ~3; CPU.branched = true;
+    }
+    return;
+  }
+  CPU.r[rd] = res;
+}
+
+function execDataProc(op){
+  const opcode = (op >> 21) & 0xF;
+  const sBit = !!(op & 0x00100000);
+  const rn = (op >> 16) & 0xF, rd = (op >> 12) & 0xF;
+  const b = shifterOperand(op);
+  let a = (rn === 15) ? ((CPU.instrAddr + 8) >>> 0) : CPU.r[rn];
+  if(!(op & 0x02000000) && (op & 0x10) && rn === 15) a = (CPU.instrAddr + 12) >>> 0;
+  const res = aluOp(opcode, a >>> 0, b, SH_CARRY, sBit);
+  if(opcode >= 0x8 && opcode <= 0xB) return; // test ops: no dest
+  if(rd === 15){
+    if(sBit){
+      const spsr = getSPSR();
+      CPU.pc = res & ~3; CPU.branched = true;
+      setCPSR(spsr, 0xF);
+      CPU.thumb = !!(CPU.cpsr & 0x20);
+      if(CPU.thumb) CPU.pc = res & ~1;
+    } else {
+      CPU.pc = res & ~3; CPU.branched = true;
+    }
+    return;
+  }
+  CPU.r[rd] = res >>> 0;
+}
+
+function execLoadStore(op){
+  const I = !!(op & 0x02000000), P = !!(op & 0x01000000), U = !!(op & 0x00800000);
+  const W = !!(op & 0x00200000), L = !!(op & 0x00100000), B = !!(op & 0x00400000);
+  const rn = (op >> 16) & 0xF, rd = (op >> 12) & 0xF;
+  let offset;
+  if(!I) offset = op & 0xFFF;
+  else {
+    const rm = op & 0xF;
+    let base = (rm === 15) ? ((CPU.instrAddr + 8) >>> 0) : CPU.r[rm];
+    const type = (op >> 5) & 0x3, amount = (op >> 7) & 0x1F;
+    if(type === 0) offset = shiftVal(base, 0, amount);
+    else if(amount === 0 && type === 3) offset = shiftVal(base, 3, 0);
+    else offset = shiftVal(base, type, amount === 0 ? 32 : amount);
+  }
+  let base = (rn === 15) ? ((CPU.instrAddr + 8) >>> 0) : CPU.r[rn];
+  let addr;
+  if(P){ addr = U ? (base + offset) >>> 0 : (base - offset) >>> 0; if(W) CPU.r[rn] = addr; }
+  else { addr = base; const na = U ? (base + offset) >>> 0 : (base - offset) >>> 0; CPU.r[rn] = na; }
+  CPU.cycles += 1;
+  if(L){
+    if(B){ setReg(rd, memR8(addr)); }
+    else {
+      const v = memR32(addr & ~3);
+      const rot = (addr & 3) * 8;
+      const val = rot ? ror32(v, rot) : v;
+      if(rd === 15){ CPU.pc = val & ~3; CPU.branched = true; }
+      else CPU.r[rd] = val;
+    }
+  } else {
+    let v = (rd === 15) ? ((CPU.instrAddr + 12) >>> 0) : CPU.r[rd];
+    if(B) memW8(addr, v & 0xFF);
+    else memW32(addr, v);
+  }
+}
+
+function execHalfword(op){
+  const P = !!(op & 0x01000000), U = !!(op & 0x00800000), imm = !!(op & 0x00400000);
+  const W = !!(op & 0x00200000), L = !!(op & 0x00100000);
+  const rn = (op >> 16) & 0xF, rd = (op >> 12) & 0xF;
+  const kind = (op >> 5) & 0x3; // 1=halfword, 2=signed byte, 3=signed halfword
+  let offset;
+  if(imm) offset = (((op >> 8) & 0xF) << 4) | (op & 0xF);
+  else offset = CPU.r[op & 0xF];
+  let base = (rn === 15) ? ((CPU.instrAddr + 8) >>> 0) : CPU.r[rn];
+  let addr;
+  if(P){ addr = U ? (base + offset) >>> 0 : (base - offset) >>> 0; if(W) CPU.r[rn] = addr; }
+  else { addr = base; CPU.r[rn] = U ? (base + offset) >>> 0 : (base - offset) >>> 0; }
+  CPU.cycles += 1;
+  if(L){
+    if(kind === 1){ // LDRH
+      let v = memR16(addr & ~1);
+      if(addr & 1) v = ((v >> 8) | ((v & 0xFF) << 8)) & 0xFFFF;
+      setReg(rd, v);
+    } else if(kind === 2){ // LDRSB
+      let v = memR8(addr); if(v & 0x80) v |= 0xFFFFFF00; setReg(rd, v >>> 0);
+    } else { // LDRSH
+      let v = memR16(addr & ~1);
+      if(addr & 1){ v = memR8(addr); if(v & 0x80) v |= 0xFFFFFF00; setReg(rd, v >>> 0); }
+      else { if(v & 0x8000) v |= 0xFFFF0000; setReg(rd, v >>> 0); }
+    }
+  } else {
+    memW16(addr, CPU.r[rd] & 0xFFFF);
+  }
+}
+
+function execBlock(op){
+  const P = !!(op & 0x01000000), U = !!(op & 0x00800000), S = !!(op & 0x00400000);
+  const W = !!(op & 0x00200000), L = !!(op & 0x00100000);
+  const rn = (op >> 16) & 0xF;
+  let list = op & 0xFFFF;
+  let base = (rn === 15) ? ((CPU.instrAddr + 8) >>> 0) : CPU.r[rn];
+  if(list === 0){ // empty list: PC only, base +/- 0x40
+    CPU.pc = memR32(base); CPU.branched = true;
+    CPU.r[rn] = U ? (base + 0x40) >>> 0 : (base - 0x40) >>> 0;
+    return;
+  }
+  const regs = [];
+  for(let i = 0; i < 16; i++) if(list & (1 << i)) regs.push(i);
+  const n = regs.length;
+  let start;
+  if(U) start = P ? (base + 4) >>> 0 : base;
+  else start = P ? (base - n * 4) >>> 0 : (base - n * 4 + 4) >>> 0;
+  let addr = start;
+  const userBank = S && !(L && (list & 0x8000));
+  if(L){
+    for(const i of regs){
+      const v = memR32(addr); addr = (addr + 4) >>> 0;
+      if(i === 15){ CPU.pc = v & ~3; CPU.branched = true; }
+      else if(userBank && i >= 8){ /* user regs approximated with current */ CPU.r[i] = v; }
+      else CPU.r[i] = v;
+    }
+    if(W && rn !== 15 && !(list & (1 << rn))) CPU.r[rn] = U ? (base + n * 4) >>> 0 : (base - n * 4) >>> 0;
+    else if(W && rn !== 15) CPU.r[rn] = U ? (base + n * 4) >>> 0 : (base - n * 4) >>> 0;
+    if(S && (list & 0x8000)){
+      const spsr = getSPSR();
+      setCPSR(spsr, 0xF);
+      CPU.thumb = !!(CPU.cpsr & 0x20);
+      if(CPU.thumb) CPU.pc = CPU.pc & ~1; else CPU.pc = CPU.pc & ~3;
+    }
+  } else {
+    const wbVal = U ? (base + n * 4) >>> 0 : (base - n * 4) >>> 0;
+    let first = true;
+    for(const i of regs){
+      let v;
+      if(i === 15) v = (CPU.instrAddr + 12) >>> 0;
+      else if(i === rn && !first) v = wbVal;
+      else v = CPU.r[i];
+      memW32(addr, v); addr = (addr + 4) >>> 0; first = false;
+    }
+    if(W) CPU.r[rn] = wbVal;
+  }
+  CPU.cycles += n;
+}
+</script>
+
+<script>
+'use strict';
+// ---------- Thumb execution ----------
+function thumbAddSub(a, b, isSub, sFlags){
+  let res, carry, ov;
+  if(isSub){ res = (a - b) >>> 0; carry = a >= b ? 1 : 0; ov = ((a ^ b) & (a ^ res)) >>> 31 & 1; }
+  else { const r = a + b; res = r >>> 0; carry = r > 0xFFFFFFFF ? 1 : 0; ov = (~(a ^ b) & (a ^ res)) >>> 31 & 1; }
+  if(sFlags) setNZCV(res, carry, ov);
+  return res;
+}
+function execThumb(op){
+  CPU.branched = false;
+  const pcA = CPU.instrAddr;
+  const top = op >>> 13;
+
+  if(top === 0){
+    if(((op >> 11) & 0x3) === 0x3){ // ADD/SUB reg/imm3
+      const isSub = !!(op & 0x0200), isImm = !!(op & 0x0400);
+      const rn = (op >> 6) & 0x7, rd = op & 0x7;
+      const b = isImm ? rn : CPU.r[rn];
+      const a = CPU.r[(op >> 3) & 0x7];
+      CPU.r[rd] = thumbAddSub(a, b, isSub, true);
+      return;
+    }
+    // shift by immediate
+    const type = (op >> 11) & 0x3, imm5 = (op >> 6) & 0x1F;
+    const rs = (op >> 3) & 0x7, rd = op & 0x7;
+    let amount = imm5;
+    if(type !== 0 && amount === 0) amount = 32;
+    const res = shiftVal(CPU.r[rs], type, amount);
+    CPU.r[rd] = res;
+    setNZC(res, SH_CARRY);
+    return;
+  }
+  if(top === 1){ // MOV/CMP/ADD/SUB imm8
+    const kind = (op >> 11) & 0x3, rd = (op >> 8) & 0x7, imm = op & 0xFF;
+    if(kind === 0){ CPU.r[rd] = imm; setNZC(imm, flagC()); }
+    else if(kind === 1){ thumbAddSub(CPU.r[rd], imm, true, true); }
+    else if(kind === 2){ CPU.r[rd] = thumbAddSub(CPU.r[rd], imm, false, true); }
+    else { CPU.r[rd] = thumbAddSub(CPU.r[rd], imm, true, true); }
+    return;
+  }
+  if((op >> 10) === 0x10){ // ALU reg ops 010000
+    const kind = (op >> 6) & 0xF, rs = (op >> 3) & 0x7, rd = op & 0x7;
+    const a = CPU.r[rd], b = CPU.r[rs];
+    switch(kind){
+      case 0x0: CPU.r[rd] = a & b; setNZC(CPU.r[rd], flagC()); break;
+      case 0x1: CPU.r[rd] = a ^ b; setNZC(CPU.r[rd], flagC()); break;
+      case 0x2: { const amt = b & 0xFF; let res = a, sc = flagC(); if(amt){ res = shiftVal(a, 0, amt); sc = SH_CARRY; } CPU.r[rd] = res; setNZC(res, sc); break; }
+      case 0x3: { const amt = b & 0xFF; let res = a, sc = flagC(); if(amt){ res = shiftVal(a, 1, amt); sc = SH_CARRY; } CPU.r[rd] = res; setNZC(res, sc); break; }
+      case 0x4: { const amt = b & 0xFF; let res = a, sc = flagC(); if(amt){ res = shiftVal(a, 2, amt); sc = SH_CARRY; } CPU.r[rd] = res; setNZC(res, sc); break; }
+      case 0x5: { const r = a + b + flagC(); const res = r >>> 0; CPU.r[rd] = res; setNZCV(res, r > 0xFFFFFFFF ? 1 : 0, (~(a ^ b) & (a ^ res)) >>> 31 & 1); break; }
+      case 0x6: { const bb = b + (flagC() ? 0 : 1); const res = (a - bb) >>> 0; CPU.r[rd] = res; setNZCV(res, a >= bb ? 1 : 0, ((a ^ bb) & (a ^ res)) >>> 31 & 1); break; }
+      case 0x7: { const amt = b & 0xFF; let res = a, sc = flagC(); if(amt){ res = shiftVal(a, 3, amt); sc = SH_CARRY; } CPU.r[rd] = res; setNZC(res, sc); break; }
+      case 0x8: setNZC(a & b, flagC()); break; // TST
+      case 0x9: { const res = (-b) >>> 0; CPU.r[rd] = res; setNZCV(res, b === 0 ? 1 : 0, 0); break; } // NEG
+      case 0xA: thumbAddSub(a, b, true, true); break; // CMP
+      case 0xB: thumbAddSub(a, b, false, true); break; // CMN
+      case 0xC: CPU.r[rd] = a | b; setNZC(CPU.r[rd], flagC()); break;
+      case 0xD: CPU.r[rd] = Math.imul(a, b) >>> 0; setNZC(CPU.r[rd], flagC()); break; // MUL
+      case 0xE: CPU.r[rd] = a & ~b; setNZC(CPU.r[rd], flagC()); break;
+      case 0xF: CPU.r[rd] = (~b) >>> 0; setNZC(CPU.r[rd], flagC()); break;
+    }
+    return;
+  }
+  if((op >> 10) === 0x11){ // Hi-reg ops / BX 010001
+    const kind = (op >> 8) & 0x3;
+    const h1 = !!(op & 0x80), h2 = !!(op & 0x40);
+    const rsIdx = ((op >> 3) & 0x7) | (h2 ? 8 : 0);
+    const rdIdx = (op & 0x7) | (h1 ? 8 : 0);
+    if(kind === 3){ // BX / BLX reg
+      const target = rsIdx === 15 ? ((pcA + 4) >>> 0) : CPU.r[rsIdx];
+      if(op & 0x80){ /* BLX reg: bit7 is part of encoding (H2) - treat as BX when rs<... */ }
+      CPU.thumb = !!(target & 1);
+      CPU.cpsr = (CPU.cpsr & ~0x20) | (CPU.thumb ? 0x20 : 0);
+      CPU.pc = target & (CPU.thumb ? ~1 : ~3);
+      CPU.branched = true; return;
+    }
+    const b = rsIdx === 15 ? ((pcA + 4) >>> 0) : CPU.r[rsIdx];
+    if(kind === 0){ // ADD hi
+      const a = rdIdx === 15 ? ((pcA + 4) >>> 0) : CPU.r[rdIdx];
+      const res = (a + b) >>> 0;
+      if(rdIdx === 15){ CPU.pc = res & ~1; CPU.branched = true; } else CPU.r[rdIdx] = res;
+    } else if(kind === 1){ // CMP hi
+      const a = rdIdx === 15 ? ((pcA + 4) >>> 0) : CPU.r[rdIdx];
+      thumbAddSub(a, b, true, true);
+    } else { // MOV hi
+      if(rdIdx === 15){ CPU.pc = b & ~1; CPU.branched = true; }
+      else CPU.r[rdIdx] = b >>> 0;
+    }
+    return;
+  }
+  if((op >> 11) === 0x09){ // LDR PC-rel
+    const rd = (op >> 8) & 0x7;
+    const addr = (((pcA + 4) & ~2) + (op & 0xFF) * 4) >>> 0;
+    CPU.r[rd] = memR32(addr);
+    CPU.cycles += 1; return;
+  }
+  if((op >> 12) === 0x5){ // load/store reg offset + signed
+    const code = (op >> 9) & 0x7;
+    const ro = (op >> 6) & 0x7, rb = (op >> 3) & 0x7, rd = op & 0x7;
+    const addr = (CPU.r[rb] + CPU.r[ro]) >>> 0;
+    CPU.cycles += 1;
+    switch(code){
+      case 0: memW32(addr, CPU.r[rd]); break;
+      case 1: memW16(addr, CPU.r[rd] & 0xFFFF); break;
+      case 2: memW8(addr, CPU.r[rd] & 0xFF); break;
+      case 3: { let v = memR8(addr); if(v & 0x80) v |= 0xFFFFFF00; CPU.r[rd] = v >>> 0; break; }
+      case 4: { const v = memR32(addr & ~3); CPU.r[rd] = (addr & 3) ? ror32(v, (addr & 3) * 8) : v; break; }
+      case 5: CPU.r[rd] = memR16(addr & ~1); break;
+      case 6: CPU.r[rd] = memR8(addr); break;
+      case 7: { let v = memR16(addr & ~1); if(addr & 1){ v = memR8(addr); if(v & 0x80) v |= 0xFFFFFF00; } else if(v & 0x8000) v |= 0xFFFF0000; CPU.r[rd] = v >>> 0; break; }
+    }
+    return;
+  }
+  if(top === 3){ // load/store imm offset
+    const isByte = !!(op & 0x1000), isLoad = !!(op & 0x0800);
+    const off5 = (op >> 6) & 0x1F, rb = (op >> 3) & 0x7, rd = op & 0x7;
+    const addr = (CPU.r[rb] + (isByte ? off5 : off5 * 4)) >>> 0;
+    CPU.cycles += 1;
+    if(isLoad){
+      if(isByte) CPU.r[rd] = memR8(addr);
+      else { const v = memR32(addr & ~3); CPU.r[rd] = (addr & 3) ? ror32(v, (addr & 3) * 8) : v; }
+    } else {
+      if(isByte) memW8(addr, CPU.r[rd] & 0xFF); else memW32(addr, CPU.r[rd]);
+    }
+    return;
+  }
+  if((op >> 12) === 0x8){ // halfword imm
+    const isLoad = !!(op & 0x0800);
+    const off5 = (op >> 6) & 0x1F, rb = (op >> 3) & 0x7, rd = op & 0x7;
+    const addr = (CPU.r[rb] + off5 * 2) >>> 0;
+    CPU.cycles += 1;
+    if(isLoad) CPU.r[rd] = memR16(addr & ~1); else memW16(addr, CPU.r[rd] & 0xFFFF);
+    return;
+  }
+  if((op >> 12) === 0x9){ // SP-relative
+    const isLoad = !!(op & 0x0800), rd = (op >> 8) & 0x7;
+    const addr = (CPU.r[13] + (op & 0xFF) * 4) >>> 0;
+    CPU.cycles += 1;
+    if(isLoad){ const v = memR32(addr & ~3); CPU.r[rd] = (addr & 3) ? ror32(v, (addr & 3) * 8) : v; }
+    else memW32(addr, CPU.r[rd]);
+    return;
+  }
+  if((op >> 12) === 0xA){ // ADR PC / SP
+    const useSP = !!(op & 0x0800), rd = (op >> 8) & 0x7;
+    const base = useSP ? CPU.r[13] : ((pcA + 4) & ~2);
+    CPU.r[rd] = (base + (op & 0xFF) * 4) >>> 0;
+    return;
+  }
+  if((op >> 12) === 0xB){ // misc
+    const kind = (op >> 8) & 0xF;
+    if(kind === 0x0){ // ADD SP, imm7 (signed by bit7)
+      const imm7 = (op & 0x7F) * 4;
+      CPU.r[13] = (op & 0x80) ? (CPU.r[13] - imm7) >>> 0 : (CPU.r[13] + imm7) >>> 0;
+      return;
+    }
+    if((op & 0xFE00) === 0xB400){ // PUSH
+      const withLR = !!(op & 0x0100);
+      let sp = CPU.r[13];
+      const list = op & 0xFF;
+      let count = withLR ? 1 : 0;
+      for(let i = 0; i < 8; i++) if(list & (1 << i)) count++;
+      sp = (sp - count * 4) >>> 0;
+      let addr = sp;
+      for(let i = 0; i < 8; i++) if(list & (1 << i)){ memW32(addr, CPU.r[i]); addr = (addr + 4) >>> 0; }
+      if(withLR) memW32(addr, CPU.r[14]);
+      CPU.r[13] = sp; CPU.cycles += count; return;
+    }
+    if((op & 0xFE00) === 0xBC00){ // POP
+      const withPC = !!(op & 0x0100);
+      let addr = CPU.r[13];
+      const list = op & 0xFF;
+      let count = withPC ? 1 : 0;
+      for(let i = 0; i < 8; i++) if(list & (1 << i)) count++;
+      for(let i = 0; i < 8; i++) if(list & (1 << i)){ CPU.r[i] = memR32(addr); addr = (addr + 4) >>> 0; }
+      if(withPC){ CPU.pc = memR32(addr) & ~1; CPU.branched = true; addr = (addr + 4) >>> 0; }
+      CPU.r[13] = (CPU.r[13] + count * 4) >>> 0;
+      CPU.cycles += count; return;
+    }
+    return; // other misc: NOP
+  }
+  if((op >> 12) === 0xC){ // LDM/STM
+    const isLoad = !!(op & 0x0800), rb = (op >> 8) & 0x7;
+    let addr = CPU.r[rb];
+    const list = op & 0xFF;
+    CPU.cycles += 2;
+    if(list === 0){ if(isLoad){ CPU.pc = memR32(addr) & ~1; CPU.branched = true; } CPU.r[rb] = (addr + 0x40) >>> 0; return; }
+    if(isLoad){
+      for(let i = 0; i < 8; i++) if(list & (1 << i)){ CPU.r[i] = memR32(addr); addr = (addr + 4) >>> 0; }
+    } else {
+      for(let i = 0; i < 8; i++) if(list & (1 << i)){ memW32(addr, CPU.r[i]); addr = (addr + 4) >>> 0; }
+    }
+    CPU.r[rb] = addr >>> 0;
+    return;
+  }
+  if((op >> 12) === 0xD){ // cond branch / SWI
+    const cond = (op >> 8) & 0xF;
+    if(cond === 0xF){ handleSWI(op & 0xFF); if(!CPU.branched){ CPU.pc = pcA + 2; CPU.branched = true; } return; }
+    if(cond === 0xE) return;
+    let off = op & 0xFF; if(off & 0x80) off -= 0x100;
+    if(condOk(cond)){ CPU.pc = (pcA + 4 + off * 2) >>> 0; CPU.branched = true; }
+    return;
+  }
+  if((op >> 11) === 0x1C){ // B unconditional
+    let off = op & 0x7FF; if(off & 0x400) off -= 0x800;
+    CPU.pc = (pcA + 4 + off * 2) >>> 0; CPU.branched = true; return;
+  }
+  if((op >> 11) === 0x1E){ // BL first half
+    let hi = op & 0x7FF;
+    CPU.blHi = hi; CPU.blPending = true;
+    return;
+  }
+  if((op >> 11) === 0x1F){ // BL second half
+    const lo = op & 0x7FF;
+    let off = ((CPU.blHi || 0) << 12) | (lo << 1);
+    if(off & 0x400000) off -= 0x800000;
+    CPU.r[14] = ((pcA + 2) | 1) >>> 0;
+    CPU.pc = (pcA + 2 + off) >>> 0;
+    CPU.blPending = false;
+    CPU.branched = true; return;
+  }
+  // 11101 BLX imm / others: NOP
+}
+
+// ---------- IRQ ----------
+function checkIRQ(){
+  if(CPU.cpsr & 0x80) return false;         // I flag
+  if(!(MEM.io[0x208] & 1)) return false;    // IME
+  const pending = ioR16(0x04000200) & ioR16(0x04000202);
+  if(!pending) return false;
+  // Enter IRQ mode
+  const retAddr = CPU.pc;
+  setSPSRviaIRQ();
+  switchMode(MODE_IRQ);
+  CPU.spsr[MODE_IRQ] = CPU._savedCpsr;
+  CPU.r[14] = (retAddr + 4) >>> 0;
+  CPU.cpsr |= 0x80; // disable IRQ
+  CPU.cpsr &= ~0x20; CPU.thumb = false;
+  CPU.pc = 0x18;
+  return true;
+}
+function setSPSRviaIRQ(){
+  CPU._savedCpsr = CPU.cpsr;
+}
+
+// ---------- CPU step ----------
+function cpuStep(){
+  CPU.instrAddr = CPU.pc;
+  CPU.instructions++;
+  CPU.cycles += 1;
+  if(CPU.thumb){
+    const pc0 = CPU.pc & ~1;
+    const op = memR16(pc0);
+    // BL / BLX (immediate) is ONE instruction encoded in two
+    // halfwords. It must execute atomically: if an interrupt is
+    // taken between the two halves, the saved blHi/blPending state
+    // is clobbered by the handler's own BL instructions, and the
+    // return lands in the middle of the BL with a garbage offset —
+    // a wild jump into ROM data. (This froze FireRed's save: the
+    // flash polling loop calls the read helper with BL in a tight
+    // loop, so a VBlank IRQ eventually split a pair mid-save and
+    // the game hung forever on the "writing report" screen.)
+    if((op & 0xF800) === 0xF000){
+      const op2 = memR16((pc0 + 2) >>> 0);
+      const loKind = op2 & 0xF800;
+      if(loKind === 0xF800 || loKind === 0xE800){
+        let off = ((op & 0x7FF) << 12) | ((op2 & 0x7FF) << 1);
+        if(off & 0x400000) off -= 0x800000;
+        CPU.r[14] = ((pc0 + 4) | 1) >>> 0;
+        if(loKind === 0xE800){ CPU.thumb = false; CPU.cpsr &= ~0x20; CPU.pc = (pc0 + 4 + off) & ~3; }
+        else CPU.pc = (pc0 + 4 + off) >>> 0;
+        CPU.branched = true;
+        CPU.r[15] = CPU.pc >>> 0;
+        return;
+      }
+    }
+    CPU.pc = (pc0 + 2) >>> 0;
+    CPU.branched = false;
+    execThumb(op);
+  } else {
+    const op = memR32(CPU.pc & ~3);
+    execARM(op);
+    if(!CPU.branched) CPU.pc = (CPU.instrAddr + 4) >>> 0;
+  }
+  CPU.r[15] = CPU.pc;
+}
+CPU.blPending = false; CPU.blHi = 0; CPU._savedCpsr = 0x1F;
+
+function cpuReset(entryPoint){
+  CPU.r.fill(0);
+  CPU.cpsr = 0x1F; CPU.thumb = false;
+  CPU.r13[MODE_USR] = 0x03007F00; CPU.r13[MODE_SYS] = 0x03007F00;
+  CPU.r13[MODE_IRQ] = 0x03007FA0; CPU.r13[MODE_SVC] = 0x03007FE0;
+  CPU.r[13] = 0x03007F00;
+  CPU.pc = entryPoint >>> 0;
+  CPU.cycles = 0; CPU.instructions = 0; CPU.frames = 0;
+  CPU.halted = false; CPU.haltMask = 0; CPU.blPending = false;
+  if(typeof DMA_INT !== 'undefined') DMA_INT.fill(null);
+  if(typeof FLASH !== 'undefined') FLASH.reset();
+  MEM.io.fill(0);
+  // The real BIOS's boot animation leaves the BG2/BG3 affine
+  // matrices at identity (PA = PD = 0x100). FireRed never writes
+  // BG2's PA..PD before the professor intro — the picture of the
+  // professor is drawn on affine BG2 and relies on that leftover
+  // state — so with a plain zero fill BG2 samples a single texel
+  // forever and the professor never appears. Recreate it.
+  MEM.io[0x21] = 1; MEM.io[0x27] = 1; // BG2PA, BG2PD = 0x100
+  MEM.io[0x31] = 1; MEM.io[0x37] = 1; // BG3PA, BG3PD = 0x100
+  MEM.wramB.fill(0); MEM.wramC.fill(0);
+  MEM.pal.fill(0); MEM.vram.fill(0); MEM.oam.fill(0);
+  plantBiosStub();
+  updateKeyInput();
+  VIDEO.frameCount = 0;
+  TIMERS.reset();
+  if(typeof apuResetAll === 'function') apuResetAll();
+}
+function plantBiosStub(){
+  MEM.bios.fill(0);
+  // Infinite loop at reset vector (should not be used)
+  MEM.bios[0] = 0xFE; MEM.bios[1] = 0xFF; MEM.bios[2] = 0xFF; MEM.bios[3] = 0xEA; // B .
+  const stub = [
+    0xE92D500F, // stmdb sp!, {r0-r3, r12, lr}
+    0xE59F0018, // ldr r0, [pc, #0x18] -> literal at 0x3C
+    0xE5900000, // ldr r0, [r0]
+    0xE3500000, // cmp r0, #0
+    0x0A000001, // beq +1 -> skip call
+    0xE1A0E00F, // mov lr, pc
+    0xE12FFF10, // bx r0
+    0xE8BD500F, // ldmia sp!, {r0-r3, r12, lr}
+    0xE25EF004, // subs pc, lr, #4
+    0x03007FFC, // literal: user IRQ handler pointer address
+  ];
+  for(let i = 0; i < stub.length; i++){
+    const a = 0x18 + i * 4, v = stub[i];
+    MEM.bios[a] = v & 0xFF; MEM.bios[a + 1] = (v >> 8) & 0xFF; MEM.bios[a + 2] = (v >> 16) & 0xFF; MEM.bios[a + 3] = (v >> 24) & 0xFF;
+  }
+}
+</script>
+
+<script>
+'use strict';
+// ---------- SWI (HLE BIOS calls) ----------
+function handleSWI(imm){
+  const num = CPU.thumb ? (imm & 0xFF) : (imm & 0xFF);
+  switch(num){
+    case 0x00: // SoftReset
+      cpuReset(0x08000000); CPU.branched = true; return;
+    case 0x01: // RegisterRamReset
+      if(CPU.r[0] & 0x04) MEM.wramB.fill(0);
+      if(CPU.r[0] & 0x08) MEM.wramC.fill(0);
+      if(CPU.r[0] & 0x10){ MEM.pal.fill(0); }
+      if(CPU.r[0] & 0x20){ MEM.vram.fill(0); }
+      if(CPU.r[0] & 0x40){ MEM.oam.fill(0); }
+      return;
+    case 0x02: // Halt
+      CPU.halted = true; CPU.haltMask = 0xFFFF; return;
+    case 0x03: // Stop
+      CPU.halted = true; CPU.haltMask = 0xFFFF; return;
+    case 0x04: // IntrWait
+    case 0x05: { // VBlankIntrWait
+      CPU.halted = true;
+      CPU.haltMask = (num === 0x05) ? 0x0001 : (CPU.r[1] & 0xFFFF);
+      if(CPU.haltMask === 0) CPU.haltMask = 0xFFFF;
+      return;
+    }
+    case 0x06: case 0x07: { // Div / DivArm
+      let num2 = CPU.r[0] | 0, den = CPU.r[1] | 0;
+      if(num === 0x07){ const t = num2; num2 = den; den = t; }
+      if(den === 0){ CPU.r[0] = (num2 >= 0 ? 1 : -1) >>> 0; CPU.r[1] = num2 >>> 0; CPU.r[3] = 1; return; }
+      const q = Math.trunc(num2 / den), rem = num2 - q * den;
+      CPU.r[0] = q >>> 0; CPU.r[1] = rem >>> 0; CPU.r[3] = Math.abs(q) >>> 0;
+      return;
+    }
+    case 0x08: // Sqrt
+      CPU.r[0] = Math.floor(Math.sqrt(CPU.r[0] >>> 0)) >>> 0; return;
+    case 0x09: { // ArcTan
+      const v = (CPU.r[0] << 16) >> 16; // signed 1.14 fixed-ish
+      let ang = Math.atan(v / 16384) / (2 * Math.PI);
+      if(ang < 0) ang += 1;
+      CPU.r[0] = Math.floor(ang * 65536) & 0xFFFF; return;
+    }
+    case 0x0A: { // ArcTan2
+      const x = (CPU.r[0] << 16) >> 16, y = (CPU.r[1] << 16) >> 16;
+      let ang = Math.atan2(y, x) / (2 * Math.PI);
+      if(ang < 0) ang += 1;
+      CPU.r[0] = Math.floor(ang * 65536) & 0xFFFF; return;
+    }
+    case 0x0B: cpuSet(false); return;
+    case 0x0C: cpuSet(true); return;
+    // SWI numbering note: the SDK syscall stubs inside FireRed's ROM
+    // (svc stubs at 0x081C7A7C..0x081C7A9C, verified by disassembly)
+    // use BgAffineSet = 0x0E, ObjAffineSet = 0x0F, BitUnPack = 0x10,
+    // LZ77Wram = 0x11, LZ77Vram = 0x12 — one higher than the commonly
+    // documented table from ObjAffineSet onward. An earlier build
+    // used the documented numbers, so every ObjAffineSet call (769 in
+    // the intro alone) ran BitUnPack instead: the destination matrix
+    // struct was never written, and CopyOamMatrix spread stale stack
+    // garbage into the OAM matrices — affine sprites (the released
+    // Nidoran, character entrances) rendered as a few stray pixels.
+    // 0x0D is kept as an alias for BgAffineSet for titles that use
+    // the documented numbering.
+    case 0x0D: case 0x0E: bgAffineSet(); return;
+    case 0x0F: objAffineSet(); return;
+    case 0x10: bitUnPack(); return;
+    case 0x11: case 0x12: {
+      // LZ77 decompression (UnCompWram / UnCompVram). FireRed calls
+      // the WRAM variant as SWI 0x11 and the VRAM variant as SWI 0x12
+      // (an earlier build of this emulator treated 0x12 as a no-op,
+      // so graphics loaded through it — e.g. the professor sprite in
+      // the intro — silently never reached VRAM). decompOut() picks
+      // the write width from the destination region (16-bit units for
+      // VRAM / palette / OAM, bytes elsewhere), which is exactly the
+      // hardware distinction between the two variants. A Huffman
+      // stream (first header byte = data bit width 1..8) sent to
+      // 0x12 under the other numbering convention is handled too.
+      const hdr = memR32(CPU.r[0]);
+      if((hdr & 0xFF) === 0x10) decompOut(CPU.r[1] >>> 0, lz77Decode(CPU.r[0] >>> 0));
+      else if((hdr & 0xFF) >= 1 && (hdr & 0xFF) <= 8) decompOut(CPU.r[1] >>> 0, huffDecode(CPU.r[0] >>> 0));
+      return;
+    }
+    case 0x13: case 0x14: case 0x15: case 0x16: case 0x17: case 0x18: {
+      // RL / Diff unfilter family. Dispatch on the stream magic byte
+      // (0x30 = RL, 0x81 = Diff8, 0x82 = Diff16), which is unambiguous,
+      // so both BIOS numbering conventions land on the right decoder.
+      const hdr = memR32(CPU.r[0]);
+      const magic = hdr & 0xFF;
+      if(magic === 0x30) decompOut(CPU.r[1] >>> 0, rlDecode(CPU.r[0] >>> 0));
+      else if(magic === 0x81) decompOut(CPU.r[1] >>> 0, diffDecode(CPU.r[0] >>> 0, false));
+      else if(magic === 0x82) decompOut(CPU.r[1] >>> 0, diffDecode(CPU.r[0] >>> 0, true));
+      else if(magic >= 1 && magic <= 8) decompOut(CPU.r[1] >>> 0, huffDecode(CPU.r[0] >>> 0));
+      return;
+    }
+    case 0x1F: return; // MidiKey2Freq etc: ignore
+    default: return;
+  }
+}
+function cpuSet(fast){
+  let src = CPU.r[0] >>> 0, dst = CPU.r[1] >>> 0;
+  const ctrl = CPU.r[2] >>> 0;
+  let count = ctrl & (fast ? 0x001FFFFF : 0x000FFFFF);
+  const fill = !!(ctrl & 0x01000000);
+  // CpuFastSet always transfers 32-bit words and its count field is
+  // in words. Treating it as 16-bit when bit26 was clear (as an
+  // earlier build did) copied only half the requested bytes: buffers
+  // built with it (e.g. FireRed's text/header tile buffers in WRAM)
+  // kept stale data in their second half, which then DMA'd into
+  // VRAM and showed up as one garbled text line per screen.
+  const word32 = fast || !!(ctrl & 0x04000000);
+  if(fast && count === 0) count = 0x2000;
+  if(!fast && count === 0) count = 0x10000;
+  if(word32){
+    const fillVal = memR32(src);
+    for(let i = 0; i < count; i++){
+      memW32(dst, fill ? fillVal : memR32(src));
+      dst = (dst + 4) >>> 0; if(!fill) src = (src + 4) >>> 0;
+    }
+  } else {
+    const fillVal = memR16(src);
+    for(let i = 0; i < count; i++){
+      memW16(dst, fill ? fillVal : memR16(src));
+      dst = (dst + 2) >>> 0; if(!fill) src = (src + 2) >>> 0;
+    }
+  }
+}
+// Decompression decoders decode into a byte array first (so LZ77
+// back-references read freshly decoded bytes, not stale destination
+// memory), then decompOut() stores the result. The store width follows
+// the destination region: VRAM / palette / OAM ignore or duplicate
+// 8-bit writes on hardware, and the BIOS "Vram" variants transfer in
+// 16-bit units — writing byte-wise there (as an earlier build did)
+// scrambled every tile loaded through the Vram variants.
+function decompOut(dst, bytes){
+  dst = dst >>> 0;
+  const region = dst >>> 24;
+  if(region === 0x05 || region === 0x06 || region === 0x07){
+    let i = 0;
+    for(; i + 1 < bytes.length; i += 2){ memW16(dst, bytes[i] | (bytes[i + 1] << 8)); dst = (dst + 2) >>> 0; }
+    if(i < bytes.length) memW16(dst, bytes[i] | (bytes[i] << 8));
+  } else {
+    for(let i = 0; i < bytes.length; i++){ memW8(dst, bytes[i]); dst = (dst + 1) >>> 0; }
+  }
+}
+function lz77Decode(src){
+  const header = memR32(src); src = (src + 4) >>> 0;
+  const size = header >>> 8;
+  const out = new Uint8Array(size);
+  let w = 0;
+  while(w < size){
+    const flags = memR8(src); src = (src + 1) >>> 0;
+    for(let bit = 0; bit < 8 && w < size; bit++){
+      if(flags & (0x80 >> bit)){
+        const b0 = memR8(src), b1 = memR8(src + 1); src = (src + 2) >>> 0;
+        const len = (b0 >> 4) + 3;
+        const disp = (((b0 & 0xF) << 8) | b1) + 1;
+        for(let i = 0; i < len && w < size; i++){ out[w] = out[w - disp]; w++; }
+      } else { out[w] = memR8(src); src = (src + 1) >>> 0; w++; }
+    }
+  }
+  return out;
+}
+function rlDecode(src){
+  const header = memR32(src); src = (src + 4) >>> 0;
+  const size = header >>> 8;
+  const out = new Uint8Array(size);
+  let w = 0;
+  while(w < size){
+    const flag = memR8(src); src = (src + 1) >>> 0;
+    if(flag & 0x80){
+      const len = (flag & 0x7F) + 3;
+      const v = memR8(src); src = (src + 1) >>> 0;
+      for(let i = 0; i < len && w < size; i++) out[w++] = v;
+    } else {
+      const len = flag + 1;
+      for(let i = 0; i < len && w < size; i++){ out[w++] = memR8(src); src = (src + 1) >>> 0; }
+    }
+  }
+  return out;
+}
+function diffDecode(src, is16){
+  const header = memR32(src); src = (src + 4) >>> 0;
+  const size = header >>> 8;
+  const out = new Uint8Array(size);
+  if(is16){
+    let prev = 0;
+    for(let i = 0; i + 1 < size; i += 2){
+      const d = memR8(src) | (memR8(src + 1) << 8); src = (src + 2) >>> 0;
+      prev = (prev + d) & 0xFFFF;
+      out[i] = prev & 0xFF; out[i + 1] = (prev >> 8) & 0xFF;
+    }
+  } else {
+    let prev = 0;
+    for(let i = 0; i < size; i++){ prev = (prev + memR8(src)) & 0xFF; src = (src + 1) >>> 0; out[i] = prev; }
+  }
+  return out;
+}
+function huffDecode(src){
+  const header = memR32(src);
+  const dataBits = header & 0xFF;
+  const treeSize = (((header >> 8) & 0xFF) + 1) * 2;
+  const size = (header >>> 16) & 0xFFFF;
+  const treeBase = (src + 4) >>> 0;
+  let wordPos = (treeBase + treeSize) >>> 0;
+  const out = new Uint8Array(size);
+  let curWord = 0, bitsLeft = 0;
+  function nextBit(){
+    if(bitsLeft === 0){ curWord = memR32(wordPos); wordPos = (wordPos + 4) >>> 0; bitsLeft = 32; }
+    bitsLeft--;
+    return (curWord >>> bitsLeft) & 1;
+  }
+  const symMask = (1 << dataBits) - 1;
+  let outPos = 0, acc = 0, accBits = 0;
+  let nodeAddr = treeBase, node = memR8(nodeAddr);
+  let guard = size * 40 + 64;
+  while(outPos < size && guard-- > 0){
+    const b = nextBit();
+    const isData = b === 0 ? (node & 0x80) : (node & 0x40);
+    const childAddr = ((nodeAddr & ~1) + (node & 0x3F) * 2 + 2 + b) >>> 0;
+    if(isData){
+      const sym = memR8(childAddr) & symMask;
+      acc |= sym << accBits; accBits += dataBits;
+      while(accBits >= 8 && outPos < size){ out[outPos++] = acc & 0xFF; acc >>>= 8; accBits -= 8; }
+      nodeAddr = treeBase; node = memR8(nodeAddr);
+    } else {
+      nodeAddr = childAddr; node = memR8(nodeAddr);
+    }
+  }
+  return out;
+}
+// SWI 0x10 BitUnPack: expands bit-packed data (r2 -> {u16 srcLen,
+// u8 srcBits, u8 dstBits, u32 offset+zeroFlag}).
+function bitUnPack(){
+  const srcBase = CPU.r[0] >>> 0, dstBase = CPU.r[1] >>> 0, p = CPU.r[2] >>> 0;
+  const srcLen = memR16(p);
+  const srcBits = memR8(p + 2), dstBits = memR8(p + 3);
+  const offWord = memR32(p + 4);
+  const offset = offWord & 0x7FFFFFFF, zeroFlag = !!(offWord & 0x80000000);
+  if(srcBits === 0 || dstBits === 0 || srcLen === 0) return;
+  const totalVals = Math.floor(srcLen * 8 / srcBits);
+  const out = new Uint8Array(Math.ceil(totalVals * dstBits / 8));
+  const srcMask = (1 << srcBits) - 1;
+  const dstMask = dstBits >= 32 ? 0xFFFFFFFF : (1 << dstBits) - 1;
+  let outBits = 0;
+  for(let i = 0; i < totalVals; i++){
+    const bitPos = i * srcBits;
+    const byteIdx = bitPos >> 3, shift = bitPos & 7;
+    let v = (memR8((srcBase + byteIdx) >>> 0) >> shift) & srcMask;
+    if(shift + srcBits > 8) v |= (memR8((srcBase + byteIdx + 1) >>> 0) << (8 - shift)) & srcMask;
+    const dv = (v === 0 && zeroFlag) ? 0 : ((v + offset) & dstMask);
+    for(let k = 0; k < dstBits; k++){
+      if((dv >>> k) & 1) out[outBits >> 3] |= (1 << (outBits & 7));
+      outBits++;
+    }
+  }
+  decompOut(dstBase, out);
+}
+// SWI 0x0F ObjAffineSet: fills OBJ affine matrices. r3 is the byte
+// offset between consecutive parameters at the destination: 8 when
+// writing straight into OAM (PA/PB/PC/PD slots are 8 bytes apart),
+// 2 when writing a packed {pa,pb,pc,pd} struct in RAM — FireRed's
+// sprite system does the latter every frame for every affine sprite
+// (ApplyAffineAnimFrame -> ObjAffineSet(src, &matrix, 1, 2) ->
+// CopyOamMatrix). Ignoring r3 (or not implementing the call at all)
+// leaves the matrix struct unwritten, so affine sprites collapse to
+// garbage matrices and show as a few stray pixels or nothing.
+function objAffineSet(){
+  let src = CPU.r[0] >>> 0;
+  const dst = CPU.r[1] >>> 0, count = CPU.r[2] & 0xFFFF;
+  let offset = CPU.r[3] >>> 0;
+  if(offset === 0) offset = 8;
+  for(let i = 0; i < count; i++){
+    const sx = (memR16(src) << 16) >> 16, sy = (memR16(src + 2) << 16) >> 16;
+    const ang = memR16(src + 4);
+    src = (src + 8) >>> 0;
+    const rad = (ang & 0xFFFF) / 65536 * Math.PI * 2;
+    const cos = Math.cos(rad), sin = Math.sin(rad);
+    const base = (dst + i * offset * 4) >>> 0;
+    memW16(base, Math.round(cos * sx) & 0xFFFF);
+    memW16((base + offset) >>> 0, Math.round(sin * sx) & 0xFFFF);
+    memW16((base + offset * 2) >>> 0, Math.round(-sin * sy) & 0xFFFF);
+    memW16((base + offset * 3) >>> 0, Math.round(cos * sy) & 0xFFFF);
+  }
+}
+// SWI 0x0E BgAffineSet (0x0D in the documented numbering): computes
+// affine BG matrices + reference points. The source xScale/yScale
+// are texture steps in 8.8 fixed point — callers invert the display
+// magnification themselves before calling (SetBgAffine is passed
+// Q_8_8_inv(...) values, exactly like ObjAffineSet is passed
+// ConvertScaleParam output), so the matrix is cos/sin * scale with
+// no further inversion here.
+function bgAffineSet(){
+  let src = CPU.r[0] >>> 0, dst = CPU.r[1] >>> 0;
+  const count = CPU.r[2] & 0xFFFF;
+  for(let i = 0; i < count; i++){
+    const cx = memR32(src) | 0, cy = memR32(src + 4) | 0;
+    const dx = (memR16(src + 8) << 16) >> 16, dy = (memR16(src + 10) << 16) >> 16;
+    const sx = (memR16(src + 12) << 16) >> 16, sy = (memR16(src + 14) << 16) >> 16;
+    const ang = memR16(src + 16);
+    src = (src + 20) >>> 0;
+    const rad = (ang & 0xFFFF) / 65536 * Math.PI * 2;
+    const cos = Math.cos(rad), sin = Math.sin(rad);
+    const pa = Math.round(cos * sx);
+    const pb = Math.round(sin * sx);
+    const pc = Math.round(-sin * sy);
+    const pd = Math.round(cos * sy);
+    memW16(dst, pa & 0xFFFF); memW16((dst + 2) >>> 0, pb & 0xFFFF);
+    memW16((dst + 4) >>> 0, pc & 0xFFFF); memW16((dst + 6) >>> 0, pd & 0xFFFF);
+    memW32((dst + 8) >>> 0, (cx - (pa * dx + pb * dy)) | 0);
+    memW32((dst + 12) >>> 0, (cy - (pc * dx + pd * dy)) | 0);
+    dst = (dst + 16) >>> 0;
+  }
+}
+
+// ---------- DMA ----------
+// Hardware semantics: the CPU-written SAD/DAD/CNT registers are the
+// *programmed* values and are never modified by a transfer. Each channel
+// keeps separate internal (latched) address/count registers that advance
+// during a transfer. On a repeat trigger the count is reloaded, and an
+// address is reloaded from its IO register only when its control field
+// is 3 (increment+reload); otherwise it continues where it stopped.
+// (Writing the advanced addresses back into the IO registers — as a
+// previous version did — made repeating HBlank/VBlank DMAs march their
+// destination through and past the IO page, spraying data over IE/IME
+// and the DMA registers themselves, which froze FireRed on the intro
+// transition: interrupts died and the main loop waited forever.)
+const DMA_BASE = [0xB0, 0xBC, 0xC8, 0xD4];
+const DMA_INT = [null, null, null, null]; // latched {src, dst, count}
+function dmaLatch(ch){
+  const base = 0x04000000 + DMA_BASE[ch];
+  const src = ioR32(base) & (ch === 0 ? 0x07FFFFFF : 0x0FFFFFFF);
+  const dst = ioR32(base + 4) & (ch === 3 ? 0x0FFFFFFF : 0x07FFFFFF);
+  let count = ioR16(base + 8) & (ch === 3 ? 0xFFFF : 0x3FFF);
+  if(count === 0) count = (ch === 3 ? 0x10000 : 0x4000);
+  DMA_INT[ch] = { src, dst, count };
+}
+function dmaTransfer(ch){
+  const base = 0x04000000 + DMA_BASE[ch];
+  const cntH = ioR16(base + 10);
+  if(!DMA_INT[ch]) dmaLatch(ch);
+  const st = DMA_INT[ch];
+  let src = st.src, dst = st.dst;
+  const count = st.count;
+  const word32 = !!(cntH & 0x0400);
+  const dstCtl = (cntH >> 5) & 0x3, srcCtl = (cntH >> 7) & 0x3;
+  const unit = word32 ? 4 : 2;
+  for(let i = 0; i < count; i++){
+    if(word32) memW32(dst, memR32(src)); else memW16(dst, memR16(src));
+    if(srcCtl === 0 || srcCtl === 3) src = (src + unit) >>> 0;
+    else if(srcCtl === 1) src = (src - unit) >>> 0;
+    // srcCtl 2: fixed
+    if(dstCtl === 0 || dstCtl === 3) dst = (dst + unit) >>> 0;
+    else if(dstCtl === 1) dst = (dst - unit) >>> 0;
+    // dstCtl 2: fixed
+  }
+  if(cntH & 0x4000) setIF(0x0100 << ch);
+  CPU.cycles += count * 2;
+  const timing = (cntH >> 12) & 0x3;
+  if((cntH & 0x0200) && timing !== 0){
+    // Repeat: reload count; reload an address only if its ctl is 3,
+    // otherwise the internal address continues from where it stopped.
+    const freshSrc = ioR32(base) & (ch === 0 ? 0x07FFFFFF : 0x0FFFFFFF);
+    const freshDst = ioR32(base + 4) & (ch === 3 ? 0x0FFFFFFF : 0x07FFFFFF);
+    let freshCount = ioR16(base + 8) & (ch === 3 ? 0xFFFF : 0x3FFF);
+    if(freshCount === 0) freshCount = (ch === 3 ? 0x10000 : 0x4000);
+    st.src = (srcCtl === 3) ? freshSrc : src;
+    st.dst = (dstCtl === 3) ? freshDst : dst;
+    st.count = freshCount;
+  } else {
+    MEM.io[DMA_BASE[ch] + 11] &= 0x7F; // clear enable
+    DMA_INT[ch] = null;
+  }
+}
+function dmaOnControlWrite(ch){
+  const cntH = ioR16(0x04000000 + DMA_BASE[ch] + 10);
+  if(!(cntH & 0x8000)){ DMA_INT[ch] = null; return; }
+  dmaLatch(ch);
+  const timing = (cntH >> 12) & 0x3;
+  if(timing === 0) dmaTransfer(ch);
+}
+function dmaOnEvent(kind){ // 1=vblank, 2=hblank
+  for(let ch = 0; ch < 4; ch++){
+    const cntH = ioR16(0x04000000 + DMA_BASE[ch] + 10);
+    if(!(cntH & 0x8000)) continue;
+    const timing = (cntH >> 12) & 0x3;
+    if((kind === 1 && timing === 1) || (kind === 2 && timing === 2)) dmaTransfer(ch);
+  }
+}
+
+// ---------- Timers ----------
+const TIMERS = {
+  counter: [0, 0, 0, 0], remainder: [0, 0, 0, 0],
+  reset(){ this.counter = [0, 0, 0, 0]; this.remainder = [0, 0, 0, 0]; },
+  update(cycles){
+    const presc = [1, 64, 256, 1024];
+    let overflowPrev = false;
+    for(let i = 0; i < 4; i++){
+      const cntH = ioR16(0x04000102 + i * 4);
+      if(!(cntH & 0x0080)){ overflowPrev = false; continue; }
+      let inc = 0;
+      if(cntH & 0x0004){ inc = overflowPrev ? 1 : 0; } // cascade
+      else {
+        const p = presc[cntH & 0x3];
+        const total = this.remainder[i] + cycles;
+        inc = Math.floor(total / p);
+        this.remainder[i] = total % p;
+      }
+      overflowPrev = false;
+      if(inc > 0){
+        const c = this.counter[i] + inc;
+        if(c > 0xFFFF){
+          this.counter[i] = TIMER_RELOAD[i];
+          overflowPrev = true;
+          if(cntH & 0x0040) setIF(0x0008 << i);
+        } else {
+          this.counter[i] = c;
+        }
+      }
+      // counter is readable at TMxCNT_L (reload value kept in TIMER_RELOAD shadow)
+      MEM.io[0x100 + i * 4] = this.counter[i] & 0xFF;
+      MEM.io[0x101 + i * 4] = (this.counter[i] >> 8) & 0xFF;
+    }
+  }
+};
+function timerOnControlWrite(i){
+  const cntH = ioR16(0x04000102 + i * 4);
+  if(cntH & 0x0080){
+    // (re)start: counter := reload value stored in shadow
+    const reload = TIMER_RELOAD[i];
+    TIMERS.counter[i] = reload;
+    TIMERS.remainder[i] = 0;
+  }
+}
+const TIMER_RELOAD = [0, 0, 0, 0];
+</script>
+
+<script>
+'use strict';
+/* ============================================================
+   Audio — GBA APU (PSG ch1-4 + Direct Sound FIFO A/B) and GB
+   APU (PSG ch1-4), rendered per video frame into WebAudio
+   buffers. There was no APU at all before, which is why games
+   were silent. Direct Sound carries most of Pokemon's music:
+   the mp2k/Sappy driver streams mixed audio through FIFO A/B,
+   clocked by Timer 0/1 and refilled by special-timing DMA.
+   ============================================================ */
+const APU = {
+  ctx: null, master: null, nextTime: 0, on: false, muted: false,
+  fifoA: [], fifoB: [], dsCurA: 0, dsCurB: 0, dsPosA: 0, dsPosB: 0,
+  waveBank: new Uint8Array(16), // shadow wave bank (the playing one)
+  _waveBankSel: 0,
+  gba: null, gb: null,
+};
+function psgState(){
+  return {
+    seq: 0, seqAcc: 0,
+    ch: [0, 1, 2, 3].map(() => ({
+      on: false, phase: 0, len: 0, lenOn: false,
+      envVol: 0, envTimer: 0,
+      sweepTimer: 0, sweepOn: false, freqShadow: 0,
+      lfsr: 0x7FFF,
+    })),
+  };
+}
+APU.gba = psgState();
+APU.gb = psgState();
+
+function psgParams(kind, i){
+  if(kind === 'gba'){
+    const R = (o) => MEM.io[o] | (MEM.io[o + 1] << 8);
+    if(i === 0){
+      const sw = R(0x60), h = R(0x62), x = R(0x64);
+      return { sweepPer: (sw >> 4) & 7, sweepDir: (sw >> 3) & 1, sweepShift: sw & 7,
+        len: h & 0x3F, duty: (h >> 6) & 3, envPer: (h >> 8) & 7, envDir: (h >> 11) & 1, envInit: (h >> 12) & 0xF,
+        freq: x & 0x7FF, lenOn: !!(x & 0x4000), dac: ((h >> 12) & 0xF) !== 0 || ((h >> 11) & 1) !== 0 };
+    }
+    if(i === 1){
+      const h = R(0x68), x = R(0x6C);
+      return { len: h & 0x3F, duty: (h >> 6) & 3, envPer: (h >> 8) & 7, envDir: (h >> 11) & 1, envInit: (h >> 12) & 0xF,
+        freq: x & 0x7FF, lenOn: !!(x & 0x4000), dac: ((h >> 12) & 0xF) !== 0 || ((h >> 11) & 1) !== 0 };
+    }
+    if(i === 2){
+      const l = R(0x70), h = R(0x72), x = R(0x74);
+      return { dac: !!(l & 0x80), double: !!(l & 0x20), bank: (l >> 6) & 1,
+        len: h & 0xFF, volCode: (h >> 13) & 3, force75: !!(h & 0x8000),
+        freq: x & 0x7FF, lenOn: !!(x & 0x4000) };
+    }
+    const l = R(0x78), h = R(0x7C);
+    return { len: l & 0x3F, envPer: (l >> 8) & 7, envDir: (l >> 11) & 1, envInit: (l >> 12) & 0xF,
+      divCode: h & 7, width7: !!(h & 8), shift: (h >> 4) & 0xF,
+      lenOn: !!(h & 0x4000), dac: ((l >> 12) & 0xF) !== 0 || ((l >> 11) & 1) !== 0 };
+  }
+  const G = (o) => GBE.io[o];
+  if(i === 0){
+    const sw = G(0x10), n11 = G(0x11), n12 = G(0x12), n13 = G(0x13), n14 = G(0x14);
+    return { sweepPer: (sw >> 4) & 7, sweepDir: (sw >> 3) & 1, sweepShift: sw & 7,
+      len: n11 & 0x3F, duty: (n11 >> 6) & 3, envPer: n12 & 7, envDir: (n12 >> 3) & 1, envInit: (n12 >> 4) & 0xF,
+      freq: ((n14 & 7) << 8) | n13, lenOn: !!(n14 & 0x40), dac: (n12 & 0xF8) !== 0 };
+  }
+  if(i === 1){
+    const n21 = G(0x16), n22 = G(0x17), n23 = G(0x18), n24 = G(0x19);
+    return { len: n21 & 0x3F, duty: (n21 >> 6) & 3, envPer: n22 & 7, envDir: (n22 >> 3) & 1, envInit: (n22 >> 4) & 0xF,
+      freq: ((n24 & 7) << 8) | n23, lenOn: !!(n24 & 0x40), dac: (n22 & 0xF8) !== 0 };
+  }
+  if(i === 2){
+    const n30 = G(0x1A), n31 = G(0x1B), n32 = G(0x1C), n33 = G(0x1D), n34 = G(0x1E);
+    return { dac: !!(n30 & 0x80), double: false, bank: 0,
+      len: n31, volCode: (n32 >> 5) & 3, force75: false,
+      freq: ((n34 & 7) << 8) | n33, lenOn: !!(n34 & 0x40) };
+  }
+  const n41 = G(0x20), n42 = G(0x21), n43 = G(0x22), n44 = G(0x23);
+  return { len: n41 & 0x3F, envPer: n42 & 7, envDir: (n42 >> 3) & 1, envInit: (n42 >> 4) & 0xF,
+    divCode: n43 & 7, width7: !!(n43 & 8), shift: (n43 >> 4) & 0xF,
+    lenOn: !!(n44 & 0x40), dac: (n42 & 0xF8) !== 0 };
+}
+
+function psgTrigger(S, kind, i){
+  const p = psgParams(kind, i), c = S.ch[i];
+  if(!p.dac){ c.on = false; return; }
+  c.on = true;
+  if(i === 2){
+    if(c.len === 0) c.len = 256 - p.len;
+    c.phase = 0;
+    return;
+  }
+  if(c.len === 0) c.len = 64 - p.len;
+  c.envVol = p.envInit; c.envTimer = 0;
+  c.phase = 0;
+  if(i === 3) c.lfsr = 0x7FFF;
+  if(i === 0){
+    c.freqShadow = p.freq;
+    c.sweepTimer = 0;
+    c.sweepOn = p.sweepPer !== 0 || p.sweepShift !== 0;
+    if(p.sweepShift !== 0) psgSweepCalc(S, kind, true);
+  }
+}
+function psgSweepCalc(S, kind, apply){
+  const p = psgParams(kind, 0), c = S.ch[0];
+  const delta = c.freqShadow >> p.sweepShift;
+  const nf = p.sweepDir ? c.freqShadow - delta : c.freqShadow + delta;
+  if(nf > 0x7FF){ c.on = false; return; }
+  if(apply && p.sweepShift !== 0) c.freqShadow = nf;
+}
+// Frame sequencer at 512Hz: length on even steps, sweep on 2/6, envelope on 7
+function psgSeqStep(S, kind){
+  const step = S.seq; S.seq = (S.seq + 1) & 7;
+  for(let i = 0; i < 4; i++){
+    const c = S.ch[i];
+    if(!c.on) continue;
+    const p = psgParams(kind, i);
+    if(step % 2 === 0 && c.lenOn && c.len > 0){ if(--c.len === 0) c.on = false; }
+    if(i === 0 && (step === 2 || step === 6) && c.sweepOn && p.sweepPer !== 0){
+      if(++c.sweepTimer >= p.sweepPer){ c.sweepTimer = 0; psgSweepCalc(S, kind, true); if(c.on) psgSweepCalc(S, kind, false); }
+    }
+    if(step === 7 && i !== 2 && p.envPer !== 0){
+      if(++c.envTimer >= p.envPer){
+        c.envTimer = 0;
+        const nv = c.envVol + (p.envDir ? 1 : -1);
+        if(nv >= 0 && nv <= 15) c.envVol = nv;
+      }
+    }
+  }
+}
+const DUTY = [0.125, 0.25, 0.5, 0.75];
+function psgRender(S, kind, outL, outR, n, rate){
+  let volL = 1, volR = 1, routeL = 0xF, routeR = 0xF, psgGain = 1, masterOn = true;
+  if(kind === 'gba'){
+    const cl = MEM.io[0x80] | (MEM.io[0x81] << 8);
+    const ch = MEM.io[0x82] | (MEM.io[0x83] << 8);
+    masterOn = !!(MEM.io[0x84] & 0x80);
+    volR = (cl & 7) / 7; volL = ((cl >> 4) & 7) / 7;
+    routeR = (cl >> 8) & 0xF; routeL = (cl >> 12) & 0xF;
+    psgGain = [0.25, 0.5, 1, 1][ch & 3];
+  } else {
+    masterOn = !!(GBE.io[0x26] & 0x80);
+    volR = (GBE.io[0x24] & 7) / 7; volL = ((GBE.io[0x24] >> 4) & 7) / 7;
+    routeR = GBE.io[0x25] & 0xF; routeL = (GBE.io[0x25] >> 4) & 0xF;
+  }
+  if(!masterOn) for(let i = 0; i < 4; i++) S.ch[i].on = false;
+  const seqStepSamples = rate / 512;
+  for(let s = 0; s < n; s++){
+    S.seqAcc += 1;
+    if(S.seqAcc >= seqStepSamples){ S.seqAcc -= seqStepSamples; if(masterOn) psgSeqStep(S, kind); }
+    let l = 0, r = 0;
+    for(let i = 0; i < 4; i++){
+      const c = S.ch[i];
+      if(!c.on || !masterOn) continue;
+      const p = psgParams(kind, i);
+      let amp = 0;
+      if(i === 0 || i === 1){
+        const f = (i === 0 && c.sweepOn) ? c.freqShadow : p.freq;
+        const freq = 131072 / (2048 - f);
+        c.phase += freq / rate;
+        amp = ((c.phase % 1) < DUTY[p.duty] ? 1 : -1) * (c.envVol / 15);
+      } else if(i === 2){
+        const freq = 65536 / (2048 - p.freq);
+        const digits = p.double ? 64 : 32;
+        c.phase += (freq * digits) / rate;
+        const pos = Math.floor(c.phase) % digits;
+        let nib;
+        if(kind === 'gba'){
+          // Bank model: APU.waveBank is the bank selected for playback
+          // (SOUND3CNT_L bit6); MEM.io[0x90..] is the CPU-visible bank.
+          // Two-bank mode plays Bank 0 first, then Bank 1.
+          let byte;
+          if(!p.double) byte = APU.waveBank[(pos >> 1) & 0xF];
+          else if(pos < 32) byte = p.bank === 0 ? APU.waveBank[(pos >> 1) & 0xF] : MEM.io[0x90 + ((pos >> 1) & 0xF)];
+          else byte = p.bank === 0 ? MEM.io[0x90 + (((pos - 32) >> 1) & 0xF)] : APU.waveBank[((pos - 32) >> 1) & 0xF];
+          nib = (byte >> ((pos & 1) ? 0 : 4)) & 0xF;
+        } else {
+          const byte = GBE.io[0x30 + ((pos >> 1) & 0xF)];
+          nib = (byte >> ((pos & 1) ? 0 : 4)) & 0xF;
+        }
+        const vs = p.force75 ? 0.75 : [0, 1, 0.5, 0.25][p.volCode];
+        amp = ((nib / 15) * 2 - 1) * vs * 0.7;
+      } else {
+        const div = p.divCode === 0 ? 8 : p.divCode * 16;
+        const fHz = 524288 / (div << (p.shift + 1));
+        c.phase += fHz / rate;
+        while(c.phase >= 1){
+          c.phase -= 1;
+          const bit = ((c.lfsr >> 1) ^ c.lfsr) & 1;
+          c.lfsr = (c.lfsr >> 1) | (bit << 14);
+          if(p.width7) c.lfsr = (c.lfsr & ~(1 << 6)) | (bit << 6);
+        }
+        amp = ((c.lfsr & 1) ? -1 : 1) * (c.envVol / 15);
+      }
+      amp *= 0.22 * psgGain;
+      if(routeL & (1 << i)) l += amp * volL;
+      if(routeR & (1 << i)) r += amp * volR;
+    }
+    outL[s] += l; outR[s] += r;
+  }
+  if(kind === 'gba'){
+    let flags = 0;
+    for(let i = 0; i < 4; i++) if(S.ch[i].on) flags |= (1 << i);
+    MEM.io[0x84] = (MEM.io[0x84] & 0x80) | flags;
+  } else {
+    GBE.io[0x26] = (GBE.io[0x26] & 0x80) | (S.ch[0].on ? 1 : 0) | (S.ch[1].on ? 2 : 0) | (S.ch[2].on ? 4 : 0) | (S.ch[3].on ? 8 : 0);
+  }
+}
+
+// ---------- GBA Direct Sound ----------
+function dsTimerRate(which){
+  const cntL = TIMER_RELOAD[which];
+  const cntH = MEM.io[0x102 + which * 4] | (MEM.io[0x103 + which * 4] << 8);
+  if(!(cntH & 0x80) || (cntH & 0x04)) return 0; // disabled or cascade
+  const presc = [1, 64, 256, 1024][cntH & 3];
+  const period = (65536 - cntL) * presc;
+  if(period <= 0) return 0;
+  return 16777216 / period;
+}
+function dsFifoRefill(isB){
+  const fifoAddr = isB ? 0x040000A4 : 0x040000A0;
+  for(let ch = 1; ch <= 2; ch++){
+    const base = 0x04000000 + DMA_BASE[ch];
+    const cntH = ioR16(base + 10);
+    if(!(cntH & 0x8000)) continue;
+    if(((cntH >> 12) & 3) !== 3) continue; // special (FIFO) timing only
+    if((ioR32(base + 4) & 0x0FFFFFFF) !== fifoAddr) continue;
+    if(!DMA_INT[ch]) dmaLatch(ch);
+    const st = DMA_INT[ch];
+    let src = st.src;
+    for(let w = 0; w < 4; w++){ const v = memR32(src); src = (src + 4) >>> 0; memW32(fifoAddr, v); }
+    const srcCtl = (cntH >> 7) & 3;
+    if(srcCtl === 1) st.src = (st.src - 16) >>> 0;
+    else if(srcCtl !== 2) st.src = src;
+    return;
+  }
+}
+function apuFifoPush(isB, byte){
+  const fifo = isB ? APU.fifoB : APU.fifoA;
+  if(fifo.length < 32) fifo.push(byte & 0xFF);
+}
+function dsRender(outL, outR, n, rate){
+  const cntH = MEM.io[0x82] | (MEM.io[0x83] << 8);
+  const aVol = ((cntH >> 2) & 3) === 1 ? 1 : 0.5;
+  const bVol = ((cntH >> 4) & 3) === 1 ? 1 : 0.5;
+  const aR = !!(cntH & 0x0100), aL = !!(cntH & 0x0200), aT = (cntH >> 10) & 1;
+  const bR = !!(cntH & 0x1000), bL = !!(cntH & 0x2000), bT = (cntH >> 14) & 1;
+  const rateA = (aL || aR) ? dsTimerRate(aT) : 0;
+  const rateB = (bL || bR) ? dsTimerRate(bT) : 0;
+  for(let s = 0; s < n; s++){
+    if(rateA > 0){
+      APU.dsPosA += rateA / rate;
+      while(APU.dsPosA >= 1){
+        APU.dsPosA -= 1;
+        if(APU.fifoA.length){ const b = APU.fifoA.shift(); APU.dsCurA = b >= 128 ? b - 256 : b; }
+        if(APU.fifoA.length <= 16) dsFifoRefill(false);
+      }
+      const v = (APU.dsCurA / 128) * aVol * 0.85;
+      if(aL) outL[s] += v;
+      if(aR) outR[s] += v;
+    }
+    if(rateB > 0){
+      APU.dsPosB += rateB / rate;
+      while(APU.dsPosB >= 1){
+        APU.dsPosB -= 1;
+        if(APU.fifoB.length){ const b = APU.fifoB.shift(); APU.dsCurB = b >= 128 ? b - 256 : b; }
+        if(APU.fifoB.length <= 16) dsFifoRefill(true);
+      }
+      const v = (APU.dsCurB / 128) * bVol * 0.85;
+      if(bL) outL[s] += v;
+      if(bR) outR[s] += v;
+    }
+  }
+}
+
+// ---------- register-write hooks ----------
+function apuRegWriteGBA(off, size){
+  const S = APU.gba;
+  if(off === 0x62) S.ch[0].len = 64 - (MEM.io[0x62] & 0x3F);
+  if(off === 0x68) S.ch[1].len = 64 - (MEM.io[0x68] & 0x3F);
+  if(off === 0x72) S.ch[2].len = 256 - MEM.io[0x72];
+  if(off === 0x78) S.ch[3].len = 64 - (MEM.io[0x78] & 0x3F);
+  // Trigger bits live in the high byte of each CNT_X: fire only when
+  // the write actually includes that byte.
+  if((off === 0x65 || (off === 0x64 && size >= 2)) && (MEM.io[0x65] & 0x80)) psgTrigger(S, 'gba', 0);
+  if((off === 0x6D || (off === 0x6C && size >= 2)) && (MEM.io[0x6D] & 0x80)) psgTrigger(S, 'gba', 1);
+  if((off === 0x75 || (off === 0x74 && size >= 2)) && (MEM.io[0x75] & 0x80)) psgTrigger(S, 'gba', 2);
+  if((off === 0x7D || (off === 0x7C && size >= 2)) && (MEM.io[0x7D] & 0x80)) psgTrigger(S, 'gba', 3);
+  if(off === 0x70 || off === 0x71){ if(!(MEM.io[0x70] & 0x80)) S.ch[2].on = false; }
+  if(off === 0x70){
+    // Wave RAM bank swap: MEM.io holds the CPU-visible bank; the
+    // shadow holds the bank used for playback.
+    const bank = (MEM.io[0x70] >> 6) & 1;
+    if(APU._waveBankSel !== bank){
+      for(let i = 0; i < 16; i++){ const t = MEM.io[0x90 + i]; MEM.io[0x90 + i] = APU.waveBank[i]; APU.waveBank[i] = t; }
+      APU._waveBankSel = bank;
+    }
+  }
+  if(off === 0x83 || (off === 0x82 && size >= 2)){
+    if(MEM.io[0x83] & 0x08) APU.fifoA.length = 0; // SOUNDCNT_H bit11: reset FIFO A
+    if(MEM.io[0x83] & 0x80) APU.fifoB.length = 0; // bit15: reset FIFO B
+  }
+  if(off === 0x84 && !(MEM.io[0x84] & 0x80)) for(let i = 0; i < 4; i++) S.ch[i].on = false;
+}
+function apuRegWriteGB(off){
+  const S = APU.gb;
+  if(off === 0x11) S.ch[0].len = 64 - (GBE.io[0x11] & 0x3F);
+  if(off === 0x16) S.ch[1].len = 64 - (GBE.io[0x16] & 0x3F);
+  if(off === 0x1B) S.ch[2].len = 256 - GBE.io[0x1B];
+  if(off === 0x20) S.ch[3].len = 64 - (GBE.io[0x20] & 0x3F);
+  if(off === 0x14 && (GBE.io[0x14] & 0x80)) psgTrigger(S, 'gb', 0);
+  if(off === 0x19 && (GBE.io[0x19] & 0x80)) psgTrigger(S, 'gb', 1);
+  if(off === 0x1E && (GBE.io[0x1E] & 0x80)) psgTrigger(S, 'gb', 2);
+  if(off === 0x23 && (GBE.io[0x23] & 0x80)) psgTrigger(S, 'gb', 3);
+  if(off === 0x1A && !(GBE.io[0x1A] & 0x80)) S.ch[2].on = false;
+  if(off === 0x26 && !(GBE.io[0x26] & 0x80)) for(let i = 0; i < 4; i++) S.ch[i].on = false;
+}
+function apuResetAll(){
+  APU.fifoA.length = 0; APU.fifoB.length = 0;
+  APU.dsCurA = 0; APU.dsCurB = 0; APU.dsPosA = 0; APU.dsPosB = 0;
+  APU.gba = psgState(); APU.gb = psgState();
+  APU.waveBank.fill(0); APU._waveBankSel = 0;
+}
+
+// ---------- WebAudio output ----------
+function audioEnsure(){
+  if(APU.ctx){
+    if(APU.ctx.state === 'suspended') APU.ctx.resume();
+    return;
+  }
+  const Ctor = window.AudioContext || window.webkitAudioContext;
+  if(!Ctor) return;
+  try {
+    APU.ctx = new Ctor();
+    APU.master = APU.ctx.createGain();
+    APU.master.gain.value = APU.muted ? 0 : 0.9;
+    APU.master.connect(APU.ctx.destination);
+    APU.nextTime = 0;
+    APU.on = true;
+  } catch(e) { APU.ctx = null; }
+}
+function apuSchedule(kind){
+  if(!APU.on || !APU.ctx) return;
+  // Fast-forward: rendering audio at 2x/4x emulation speed would
+  // garble / pile up buffers, so stay silent while speeding and
+  // resync the schedule clock so normal speed resumes cleanly.
+  if(typeof effectiveSpeed === 'function' && effectiveSpeed() > 1){
+    APU.nextTime = 0;
+    return;
+  }
+  const rate = APU.ctx.sampleRate;
+  const n = Math.max(256, Math.round(rate / 59.7275));
+  const buf = APU.ctx.createBuffer(2, n, rate);
+  const outL = buf.getChannelData(0), outR = buf.getChannelData(1);
+  if(kind === 'gba'){
+    psgRender(APU.gba, 'gba', outL, outR, n, rate);
+    dsRender(outL, outR, n, rate);
+  } else {
+    psgRender(APU.gb, 'gb', outL, outR, n, rate);
+  }
+  for(let i = 0; i < n; i++){
+    outL[i] = Math.max(-1, Math.min(1, outL[i]));
+    outR[i] = Math.max(-1, Math.min(1, outR[i]));
+  }
+  const src = APU.ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(APU.master);
+  let t = APU.nextTime;
+  const now = APU.ctx.currentTime;
+  if(t < now + 0.03) t = now + 0.03;
+  src.start(t);
+  APU.nextTime = t + n / rate;
+}
+if(typeof window !== 'undefined' && window.addEventListener){
+  window.addEventListener('pointerdown', audioEnsure);
+  window.addEventListener('keydown', audioEnsure);
+}
+</script>
+
+<script>
+'use strict';
+// ---------- Video ----------
+const VIDEO = {
+  refX: [0, 0], refY: [0, 0], irefX: [0, 0], irefY: [0, 0],
+  frameCount: 0,
+};
+// BGR555 -> RGB lookup
+const PAL_LUT = new Uint32Array(32768);
+for(let i = 0; i < 32768; i++){
+  const r = i & 31, g = (i >> 5) & 31, b = (i >> 10) & 31;
+  PAL_LUT[i] = (((r << 3) | (r >> 2)) << 16) | (((g << 3) | (g >> 2)) << 8) | ((b << 3) | (b >> 2));
+}
+function palColor(idx){ // idx: palette index (byte offset/2)
+  const v = MEM.pal[idx * 2] | (MEM.pal[idx * 2 + 1] << 8);
+  return PAL_LUT[v & 0x7FFF];
+}
+const lcdCanvas = document.getElementById('lcd');
+const lcdCtx = lcdCanvas.getContext('2d');
+const imgData = lcdCtx.createImageData(240, 160);
+(function initScreen(){
+  for(let i = 0; i < imgData.data.length; i += 4){ imgData.data[i] = 0x9C; imgData.data[i + 1] = 0xA8; imgData.data[i + 2] = 0x8A; imgData.data[i + 3] = 0xFF; }
+  lcdCtx.putImageData(imgData, 0, 0);
+})();
+function setPixel(x, y, rgb){
+  const o = (y * 240 + x) * 4;
+  imgData.data[o] = (rgb >> 16) & 0xFF; imgData.data[o + 1] = (rgb >> 8) & 0xFF; imgData.data[o + 2] = rgb & 0xFF; imgData.data[o + 3] = 0xFF;
+}
+function vram16(off){ return MEM.vram[off] | (MEM.vram[off + 1] << 8); }
+
+const OBJ_SIZES = [
+  // [shape][size] -> [w,h]
+  [[8,8],[16,16],[32,32],[64,64]],
+  [[16,8],[32,8],[32,16],[64,32]],
+  [[8,16],[8,32],[16,32],[32,64]],
+];
+function renderScanline(y){
+  const dispcnt = ioR16(0x04000000);
+  const mode = dispcnt & 0x7;
+  const lineBuf = VIDEO._line || (VIDEO._line = new Int32Array(240));
+  const prioBuf = VIDEO._prio || (VIDEO._prio = new Int16Array(240));
+  const backdrop = palColor(0);
+  if(dispcnt & 0x0080){ // forced blank
+    for(let x = 0; x < 240; x++) setPixel(x, y, 0xFFFFFF);
+    return;
+  }
+  if(mode === 3){
+    const rowOff = y * 240 * 2;
+    for(let x = 0; x < 240; x++) setPixel(x, y, PAL_LUT[vram16(rowOff + x * 2) & 0x7FFF]);
+    return;
+  }
+  if(mode === 4){
+    const page = (dispcnt & 0x0010) ? 0xA000 : 0;
+    const rowOff = page + y * 240;
+    for(let x = 0; x < 240; x++){
+      const idx = MEM.vram[rowOff + x];
+      setPixel(x, y, idx === 0 ? backdrop : palColor(idx));
+    }
+    return;
+  }
+  if(mode === 5){
+    if(y >= 128){ for(let x = 0; x < 240; x++) setPixel(x, y, backdrop); return; }
+    const page = (dispcnt & 0x0010) ? 0xA000 : 0;
+    const rowOff = page + y * 160 * 2;
+    for(let x = 0; x < 240; x++){
+      if(x >= 160) setPixel(x, y, backdrop);
+      else setPixel(x, y, PAL_LUT[vram16(rowOff + x * 2) & 0x7FFF]);
+    }
+    return;
+  }
+  // Tile modes 0-2
+  for(let x = 0; x < 240; x++){ lineBuf[x] = backdrop; prioBuf[x] = 4; }
+  const bgEnabled = [!!(dispcnt & 0x0100), !!(dispcnt & 0x0200), !!(dispcnt & 0x0400), !!(dispcnt & 0x0800)];
+  const bgPrio = [0, 1, 2, 3].map(i => ioR16(0x04000008 + i * 2) & 0x3);
+  // draw from lowest priority (3) to highest (0); sprites interleaved per priority
+  for(let p = 3; p >= 0; p--){
+    for(let i = 3; i >= 0; i--){
+      if(!bgEnabled[i] || bgPrio[i] !== p) continue;
+      if(mode === 0 || (mode === 1 && i < 2)) renderTextBGLine(i, y, lineBuf, prioBuf);
+      else renderAffineBGLine(i, y, lineBuf, prioBuf);
+    }
+    if(dispcnt & 0x1000) renderSpritesLine(y, lineBuf, prioBuf, p, dispcnt);
+  }
+  for(let x = 0; x < 240; x++) setPixel(x, y, lineBuf[x]);
+}
+
+function renderTextBGLine(bg, y, lineBuf, prioBuf){
+  const cnt = ioR16(0x04000008 + bg * 2);
+  const prio = cnt & 0x3;
+  const charBase = ((cnt >> 2) & 0x3) * 0x4000;
+  const is8bpp = !!(cnt & 0x0080);
+  const screenBase = ((cnt >> 8) & 0x1F) * 0x800;
+  const size = (cnt >> 14) & 0x3;
+  const mapW = (size & 1) ? 512 : 256;
+  const mapH = (size & 2) ? 512 : 256;
+  const scx = ioR16(0x04000010 + bg * 4) & 0x1FF;
+  const scy = ioR16(0x04000012 + bg * 4) & 0x1FF;
+  const yy = (y + scy) % mapH;
+  const tileY = yy >> 3, fineY = yy & 7;
+  for(let x = 0; x < 240; x++){
+    if(prioBuf[x] < prio) continue;
+    const xx = (x + scx) % mapW;
+    const tileX = xx >> 3, fineX = xx & 7;
+    let blockOff = 0;
+    if(mapW === 512 && mapH === 512) blockOff = ((tileY >> 5) * 2 + (tileX >> 5)) * 0x800;
+    else if(mapW === 512) blockOff = (tileX >> 5) * 0x800;
+    else if(mapH === 512) blockOff = (tileY >> 5) * 0x800;
+    const entryOff = screenBase + blockOff + ((tileY & 31) * 32 + (tileX & 31)) * 2;
+    if(entryOff + 1 >= 0x10000 && screenBase >= 0x8000) { /* screen blocks may sit in OBJ area for BG - still in vram array range check */ }
+    if(entryOff + 1 >= MEM.vram.length) continue;
+    const entry = vram16(entryOff);
+    const tileIdx = entry & 0x3FF;
+    const hFlip = !!(entry & 0x0400), vFlip = !!(entry & 0x0800);
+    const palBank = (entry >> 12) & 0xF;
+    const fx = hFlip ? 7 - fineX : fineX;
+    const fy = vFlip ? 7 - fineY : fineY;
+    let ci;
+    if(is8bpp){
+      const toff = charBase + tileIdx * 64 + fy * 8 + fx;
+      if(toff >= MEM.vram.length) continue;
+      ci = MEM.vram[toff];
+      if(ci === 0) continue;
+      lineBuf[x] = palColor(ci); prioBuf[x] = prio;
+    } else {
+      const toff = charBase + tileIdx * 32 + fy * 4 + (fx >> 1);
+      if(toff >= MEM.vram.length) continue;
+      const byte = MEM.vram[toff];
+      ci = (fx & 1) ? (byte >> 4) : (byte & 0xF);
+      if(ci === 0) continue;
+      lineBuf[x] = palColor(palBank * 16 + ci); prioBuf[x] = prio;
+    }
+  }
+}
+
+function renderAffineBGLine(bg, y, lineBuf, prioBuf){
+  const cnt = ioR16(0x04000008 + bg * 2);
+  const prio = cnt & 0x3;
+  const charBase = ((cnt >> 2) & 0x3) * 0x4000;
+  const screenBase = ((cnt >> 8) & 0x1F) * 0x800;
+  const size = (cnt >> 14) & 0x3;
+  const mapSize = [128, 256, 512, 1024][size];
+  const wrap = !!(cnt & 0x2000);
+  const idx = bg - 2;
+  if(idx < 0 || idx > 1) return;
+  const pa = (ioR16(0x04000020 + idx * 16) << 16) >> 16;
+  const pb = (ioR16(0x04000022 + idx * 16) << 16) >> 16;
+  const pc = (ioR16(0x04000024 + idx * 16) << 16) >> 16;
+  const pd = (ioR16(0x04000026 + idx * 16) << 16) >> 16;
+  const refX = VIDEO.irefX[idx], refY = VIDEO.irefY[idx];
+  for(let x = 0; x < 240; x++){
+    if(prioBuf[x] < prio) continue;
+    const tx = (refX + pa * x) >> 8;
+    const ty = (refY + pc * x) >> 8;
+    let mx = tx, my = ty;
+    if(wrap){ mx = ((tx % mapSize) + mapSize) % mapSize; my = ((ty % mapSize) + mapSize) % mapSize; }
+    else if(tx < 0 || ty < 0 || tx >= mapSize || ty >= mapSize) continue;
+    const tilesPerRow = mapSize >> 3;
+    const tileIdx = MEM.vram[screenBase + (my >> 3) * tilesPerRow + (mx >> 3)];
+    const toff = charBase + tileIdx * 64 + (my & 7) * 8 + (mx & 7);
+    if(toff >= MEM.vram.length) continue;
+    const ci = MEM.vram[toff];
+    if(ci === 0) continue;
+    lineBuf[x] = palColor(ci); prioBuf[x] = prio;
+  }
+  if(y === 159){ /* refs advance in frame loop */ }
+}
+
+function renderSpritesLine(y, lineBuf, prioBuf, prioWanted, dispcnt){
+  const oneDim = !!(dispcnt & 0x0040);
+  const objBase = (dispcnt & 0x7) >= 3 ? 0x14000 : 0x10000; // bitmap modes shift the OBJ tile area
+  for(let i = 127; i >= 0; i--){
+    const o = i * 8;
+    const attr0 = MEM.oam[o] | (MEM.oam[o + 1] << 8);
+    const attr1 = MEM.oam[o + 2] | (MEM.oam[o + 3] << 8);
+    const attr2 = MEM.oam[o + 4] | (MEM.oam[o + 5] << 8);
+    const shape = (attr0 >> 14) & 0x3;
+    if(shape === 3) continue;
+    const sprPrio = (attr2 >> 10) & 0x3;
+    if(sprPrio !== prioWanted) continue;
+    const affine = !!(attr0 & 0x0100);
+    const disable = !!(attr0 & 0x0200);
+    if(disable && !affine) continue;
+    const dbl = affine && !!(attr0 & 0x0200);
+    const sizeCode = (attr1 >> 14) & 0x3;
+    const wh = OBJ_SIZES[shape][sizeCode];
+    const w = wh[0], h = wh[1];
+    const bw = dbl ? w * 2 : w, bh = dbl ? h * 2 : h;
+    let sy = attr0 & 0xFF;
+    if(sy >= 160) sy -= 256;
+    if(y < sy || y >= sy + bh) continue;
+    let sx = attr1 & 0x1FF;
+    if(sx >= 256) sx -= 512;
+    const is8bpp = !!(attr0 & 0x2000);
+    const gfxMode = (attr0 >> 10) & 0x3; // 1 = semi-transparent
+    const baseTile = attr2 & 0x3FF;
+    const palBank = (attr2 >> 12) & 0xF;
+    const hFlip = !affine && !!(attr1 & 0x1000);
+    const vFlip = !affine && !!(attr1 & 0x2000);
+    // affine params
+    let pa = 0x100, pb = 0, pc = 0, pd = 0x100;
+    if(affine){
+      const grp = ((attr1 >> 9) & 0x1F) * 32;
+      const rd = (off) => { const v = MEM.oam[grp + off] | (MEM.oam[grp + off + 1] << 8); return (v << 16) >> 16; };
+      pa = rd(6); pb = rd(14); pc = rd(22); pd = rd(30);
+    }
+    for(let px = 0; px < bw; px++){
+      const screenX = sx + px;
+      if(screenX < 0 || screenX >= 240) continue;
+      if(prioBuf[screenX] < sprPrio) continue;
+      let tx, ty;
+      if(affine){
+        const cx = px - bw / 2, cy = (y - sy) - bh / 2;
+        tx = ((pa * cx + pb * cy) >> 8) + w / 2;
+        ty = ((pc * cx + pd * cy) >> 8) + h / 2;
+        if(tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
+      } else {
+        tx = hFlip ? (w - 1 - px) : px;
+        ty = vFlip ? (h - 1 - (y - sy)) : (y - sy);
+      }
+      const tileX = tx >> 3, tileY = ty >> 3;
+      let ci;
+      if(is8bpp){
+        // 8bpp tiles are 64 bytes, but the OAM tile number counts
+        // 32-byte units (bit0 is ignored), so each tile step is
+        // 2 units. Multiplying the raw tile number by 64 (as an
+        // earlier build did) read every 8bpp sprite's tiles from
+        // twice the correct offset — usually empty VRAM, so the
+        // sprite simply never appeared.
+        let unit;
+        if(oneDim) unit = (baseTile & ~1) + (tileY * (w >> 3) + tileX) * 2;
+        else unit = (baseTile & ~1) + tileY * 32 + tileX * 2;
+        const toff = objBase + unit * 32 + (ty & 7) * 8 + (tx & 7);
+        if(toff >= MEM.vram.length) continue;
+        ci = MEM.vram[toff];
+        if(ci === 0) continue;
+        drawSpritePixel(screenX, palColor(256 + ci), sprPrio, gfxMode, lineBuf, prioBuf);
+      } else {
+        let tileNum;
+        if(oneDim) tileNum = baseTile + tileY * (w >> 3) + tileX;
+        else tileNum = baseTile + tileY * 32 + tileX;
+        const toff = objBase + tileNum * 32 + (ty & 7) * 4 + ((tx & 7) >> 1);
+        if(toff >= MEM.vram.length) continue;
+        const byte = MEM.vram[toff];
+        ci = (tx & 1) ? (byte >> 4) : (byte & 0xF);
+        if(ci === 0) continue;
+        drawSpritePixel(screenX, palColor(256 + palBank * 16 + ci), sprPrio, gfxMode, lineBuf, prioBuf);
+      }
+    }
+  }
+}
+function drawSpritePixel(x, rgb, prio, gfxMode, lineBuf, prioBuf){
+  if(gfxMode === 1 && prioBuf[x] !== 4){
+    // semi-transparent: simple 50% blend with existing pixel
+    const bg = lineBuf[x];
+    const r = (((rgb >> 16) & 0xFF) + ((bg >> 16) & 0xFF)) >> 1;
+    const g = (((rgb >> 8) & 0xFF) + ((bg >> 8) & 0xFF)) >> 1;
+    const b = ((rgb & 0xFF) + (bg & 0xFF)) >> 1;
+    lineBuf[x] = (r << 16) | (g << 8) | b;
+  } else {
+    lineBuf[x] = rgb;
+  }
+  prioBuf[x] = prio;
+}
+</script>
+
+<script>
+'use strict';
+// ---------- Input ----------
+const KEY_BITS = { A:0, B:1, Select:2, Start:3, Right:4, Left:5, Up:6, Down:7, R:8, L:9 };
+const keyState = new Array(10).fill(false);
+function updateKeyInput(){
+  let pressed = 0;
+  for(const name in KEY_BITS) if(keyState[KEY_BITS[name]]) pressed |= (1 << KEY_BITS[name]);
+  const val = (~pressed) & 0x3FF;
+  MEM.io[0x130] = val & 0xFF; MEM.io[0x131] = (val >> 8) & 0xFF;
+  // KEYCNT IRQ (edge/level, simplified): if any selected key pressed and IRQ enabled in KEYCNT
+  const keycnt = ioR16(0x04000132);
+  if(keycnt & 0x4000){
+    const sel = keycnt & 0x3FF;
+    const cond = (keycnt & 0x8000) ? ((pressed & sel) === sel && sel !== 0) : ((pressed & sel) !== 0);
+    if(cond) setIF(0x1000);
+  }
+  return pressed;
+}
+function setKey(name, down){
+  const bit = KEY_BITS[name];
+  if(bit === undefined) return;
+  keyState[bit] = down;
+  updateKeyInput();
+  document.querySelectorAll('[data-key="' + name + '"]').forEach(el => el.classList.toggle('pressed', down));
+}
+const KB_MAP = {
+  ArrowUp:'Up', ArrowDown:'Down', ArrowLeft:'Left', ArrowRight:'Right',
+  KeyX:'A', KeyK:'A', KeyZ:'B', KeyJ:'B', Enter:'Start',
+  ShiftLeft:'Select', ShiftRight:'Select', KeyA:'L', KeyS:'R',
+};
+window.addEventListener('keydown', (e) => {
+  if(e.code === 'Space'){ e.preventDefault(); if(!e.repeat) toggleRun(); return; }
+  // State save / load + fast-forward keys (handled in the UI script;
+  // functions are resolved at call time).
+  if(e.code === 'F5'){ e.preventDefault(); if(!e.repeat && typeof quickStateSave === 'function') quickStateSave(); return; }
+  if(e.code === 'F7'){ e.preventDefault(); if(!e.repeat && typeof quickStateLoad === 'function') quickStateLoad(); return; }
+  if(e.code === 'KeyF'){ if(typeof setFfHold === 'function') setFfHold(true); return; }
+  if(e.code === 'KeyG'){ if(!e.repeat && typeof toggleFfLatch === 'function') toggleFfLatch(); return; }
+  const name = KB_MAP[e.code];
+  if(name){ e.preventDefault(); setKey(name, true); }
+});
+window.addEventListener('keyup', (e) => {
+  if(e.code === 'KeyF'){ if(typeof setFfHold === 'function') setFfHold(false); return; }
+  const name = KB_MAP[e.code];
+  if(name){ e.preventDefault(); setKey(name, false); }
+});
+window.addEventListener('blur', () => { if(typeof setFfHold === 'function') setFfHold(false); });
+document.querySelectorAll('[data-key]').forEach(el => {
+  const name = el.getAttribute('data-key');
+  const on = (e) => { e.preventDefault(); setKey(name, true); };
+  const off = (e) => { e.preventDefault(); setKey(name, false); };
+  el.addEventListener('pointerdown', on);
+  el.addEventListener('pointerup', off);
+  el.addEventListener('pointerleave', off);
+  el.addEventListener('pointercancel', off);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+});
+
+// ---------- Frame loop ----------
+const CYCLES_PER_LINE = 1232, TOTAL_LINES = 228;
+function runOneFrame(){
+  // affine internal refs := reference registers at frame start
+  VIDEO.irefX[0] = VIDEO.refX[0]; VIDEO.irefY[0] = VIDEO.refY[0];
+  VIDEO.irefX[1] = VIDEO.refX[1]; VIDEO.irefY[1] = VIDEO.refY[1];
+  for(let line = 0; line < TOTAL_LINES; line++){
+    // VCOUNT
+    MEM.io[0x06] = line & 0xFF; MEM.io[0x07] = (line >> 8) & 0xFF;
+    // DISPSTAT: vblank bit + vcount match
+    let stat = ioR16(0x04000004) & 0xFF38;
+    if(line >= 160) stat |= 0x0001;
+    const vcSet = (stat >> 8) & 0xFF;
+    if(line === vcSet) stat |= 0x0004;
+    MEM.io[0x04] = stat & 0xFF; MEM.io[0x05] = (stat >> 8) & 0xFF;
+
+    const target = CPU.cycles + CYCLES_PER_LINE;
+    if(CPU.halted){
+      const pend = ioR16(0x04000202) & CPU.haltMask;
+      if(pend){ CPU.halted = false; }
+      else CPU.cycles = target;
+    }
+    let guard = 0;
+    while(CPU.cycles < target && !CPU.halted && guard++ < 200000){
+      cpuStep();
+      if((CPU.instructions & 0x3F) === 0) checkIRQ();
+    }
+    if(guard >= 200000) CPU.cycles = target; // runaway protection
+    checkIRQ();
+    TIMERS.update(CYCLES_PER_LINE);
+
+    if(line === 160){
+      setIF(0x0001); // VBlank
+      if(ioR16(0x04000004) & 0x0008){ /* IF already set above */ }
+      dmaOnEvent(1);
+      if(CPU.halted && (ioR16(0x04000202) & CPU.haltMask)){
+        MEM.io[0x202] &= ~(CPU.haltMask & 0xFF); MEM.io[0x203] &= ~((CPU.haltMask >> 8) & 0xFF);
+        CPU.halted = false;
+      }
+    }
+    if(line < 160){
+      renderScanline(line);
+      // HBlank at end of visible line
+      if(ioR16(0x04000004) & 0x0010) setIF(0x0002);
+      dmaOnEvent(2);
+      if(line === vcSet && (ioR16(0x04000004) & 0x0020)) setIF(0x0004);
+    }
+    // advance affine refs by one line (PB / PD)
+    VIDEO.irefX[0] = (VIDEO.irefX[0] + ((ioR16(0x04000022) << 16) >> 16)) | 0;
+    VIDEO.irefY[0] = (VIDEO.irefY[0] + ((ioR16(0x04000026) << 16) >> 16)) | 0;
+    VIDEO.irefX[1] = (VIDEO.irefX[1] + ((ioR16(0x04000032) << 16) >> 16)) | 0;
+    VIDEO.irefY[1] = (VIDEO.irefY[1] + ((ioR16(0x04000036) << 16) >> 16)) | 0;
+  }
+  lcdCtx.putImageData(imgData, 0, 0);
+  CPU.frames++;
+  VIDEO.frameCount++;
+  if(typeof apuSchedule === 'function') apuSchedule('gba');
+}
+
+let rafId = null, lastTime = 0, timeAcc = 0, fpsCount = 0, fpsTime = 0, currentFPS = 0;
+// ---------- Fast-forward (speed) state ----------
+// ffRate: selected multiplier (2 or 4). ffHold: true while the big
+// button / F key is held. ffLatch: toggled fast-forward. Effective
+// speed is ffRate while either is active, otherwise 1.
+var ffRate = 2, ffHold = false, ffLatch = false;
+function effectiveSpeed(){ return (ffHold || ffLatch) ? ffRate : 1; }
+function loop(ts){
+  if(!CPU.running) return;
+  rafId = requestAnimationFrame(loop);
+  if(!lastTime) lastTime = ts;
+  let dt = ts - lastTime; lastTime = ts;
+  if(dt > 250) dt = 250;
+  const spd = effectiveSpeed();
+  timeAcc += dt * spd;
+  fpsTime += dt;
+  let ran = 0;
+  const maxRan = 3 * spd;
+  while(timeAcc >= 16.666 && ran < maxRan){
+    if(EMU_MODE === 'gb') gbRunFrame(); else runOneFrame();
+    timeAcc -= 16.666; ran++; fpsCount++;
+  }
+  if(ran === maxRan) timeAcc = 0;
+  if(fpsTime >= 1000){ currentFPS = Math.round(fpsCount * 1000 / fpsTime); fpsCount = 0; fpsTime = 0; }
+  updateDebug();
+}
+function startEmu(){
+  if(EMU_MODE === 'gb'){ gbStart(); return; }
+  if(MEM.romSize === 0) return;
+  if(typeof audioEnsure === 'function') audioEnsure();
+  CPU.running = true;
+  document.getElementById('led').classList.add('on');
+  document.getElementById('infoState').textContent = '実行中';
+  document.getElementById('topStatus').textContent = 'RUNNING';
+  lastTime = 0; timeAcc = 0;
+  if(rafId) cancelAnimationFrame(rafId);
+  rafId = requestAnimationFrame(loop);
+}
+function pauseEmu(){
+  if(SAVE_DIRTY) persistSave();
+  if(EMU_MODE === 'gb'){ gbPause(); return; }
+  CPU.running = false;
+  if(rafId) cancelAnimationFrame(rafId); rafId = null;
+  document.getElementById('led').classList.remove('on');
+  document.getElementById('infoState').textContent = '一時停止';
+  document.getElementById('topStatus').textContent = 'PAUSED';
+}
+function toggleRun(){ if(EMU_MODE !== 'gb' && MEM.romSize === 0) return; if(EMU_MODE === 'gb' && !GBE.loaded) return; CPU.running ? pauseEmu() : startEmu(); }
+
+// ---------- Debug UI ----------
+const MODE_NAMES = { 0x10:'USR', 0x11:'FIQ', 0x12:'IRQ', 0x13:'SVC', 0x17:'ABT', 0x1B:'UND', 0x1F:'SYS' };
+let dbgTick = 0;
+function hex(v, n){ return '0x' + (v >>> 0).toString(16).toUpperCase().padStart(n, '0'); }
+function updateDebug(){
+  if((dbgTick++ & 0x3) !== 0) return;
+  if(EMU_MODE === 'gb'){
+    document.getElementById('dbgPC').textContent = hex(GBE.pc, 4);
+    const gf = ((GBE.f & 0x80) ? 'Z' : '-') + ((GBE.f & 0x40) ? 'N' : '-') + ((GBE.f & 0x20) ? 'H' : '-') + ((GBE.f & 0x10) ? 'C' : '-');
+    document.getElementById('dbgCPSR').textContent = 'GB / LR35902 / ' + gf;
+    document.getElementById('dbgIns').textContent = GBE.instr.toLocaleString();
+    document.getElementById('dbgFPS').textContent = currentFPS;
+    document.getElementById('dbgFrame').textContent = GBE.frames.toLocaleString();
+    document.getElementById('dbgMode').textContent = 'GB (DMG)';
+    document.getElementById('dbgDisp').textContent = hex(GBE.io[0x40], 4) + ' LCDC';
+    document.getElementById('dbgIRQ').textContent = hex(GBE.ie, 4) + ' / ' + hex(GBE.iflag, 4);
+    const gnames = [];
+    for(const name in KEY_BITS) if(keyState[KEY_BITS[name]]) gnames.push(name);
+    document.getElementById('dbgKeys').textContent = gnames.length ? gnames.join(' ') : '—';
+    return;
+  }
+  document.getElementById('dbgPC').textContent = hex(CPU.pc, 8);
+  const fl = (flagN() ? 'N' : '-') + (flagZ() ? 'Z' : '-') + (flagC() ? 'C' : '-') + (flagV() ? 'V' : '-');
+  document.getElementById('dbgCPSR').textContent = (MODE_NAMES[curMode()] || hex(curMode(), 2)) + (CPU.thumb ? ' / Thumb / ' : ' / ARM / ') + fl;
+  document.getElementById('dbgIns').textContent = CPU.instructions.toLocaleString();
+  document.getElementById('dbgFPS').textContent = currentFPS;
+  document.getElementById('dbgFrame').textContent = CPU.frames.toLocaleString();
+  const dc = ioR16(0x04000000);
+  document.getElementById('dbgMode').textContent = 'Mode ' + (dc & 0x7);
+  document.getElementById('dbgDisp').textContent = hex(dc, 4);
+  document.getElementById('dbgIRQ').textContent = hex(ioR16(0x04000200), 4) + ' / ' + hex(ioR16(0x04000202), 4);
+  const names = [];
+  for(const name in KEY_BITS) if(keyState[KEY_BITS[name]]) names.push(name);
+  document.getElementById('dbgKeys').textContent = names.length ? names.join(' ') : '—';
+}
+
+// ---------- Save-data persistence ----------
+// Save RAM (GBA flash/SRAM in MEM.sram, GB cartridge RAM in GBE.ram)
+// is stored per-ROM in this device's browser storage, so closing the
+// page no longer loses a report/save: reopening the same ROM restores
+// it automatically. The ROM itself is never stored. Every access is
+// wrapped in try/catch — if browser storage is unavailable (private
+// mode, blocked storage), the emulator still runs and the user can
+// keep the save as a .sav file via the export button instead.
+var SAVE_KEY = null;        // storage key for the currently loaded ROM
+var SAVE_DIRTY = false;     // save RAM changed since last persist
+var SAVE_UNSUPPORTED = false;
+var savePersistTimer = null;
+
+function romHashHex(bytes){
+  let h = 0x811c9dc5;
+  for(let i = 0; i < bytes.length; i++){ h ^= bytes[i]; h = Math.imul(h, 0x01000193); }
+  return ('0000000' + (h >>> 0).toString(16)).slice(-8);
+}
+function bytesToB64(u8){
+  let s = '';
+  const CH = 0x8000;
+  for(let i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, Math.min(u8.length, i + CH)));
+  return btoa(s);
+}
+function b64ToBytes(s){
+  const bin = atob(s);
+  const u8 = new Uint8Array(bin.length);
+  for(let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8;
+}
+function gbRamSizeFromHeader(){
+  if(!GBE.rom) return 0;
+  const code = GBE.rom[0x149];
+  const sizes = [0, 0x800, 0x2000, 0x8000, 0x20000, 0x10000];
+  return sizes[code] || 0;
+}
+// The live save buffer + how much of it is real save data.
+function currentSaveTarget(){
+  if(EMU_MODE === 'gb'){
+    if(!GBE.loaded || !GBE.hasRam) return null;
+    return { buf: GBE.ram, size: Math.min(gbRamSizeFromHeader() || GBE.ram.length, GBE.ram.length), fill: 0x00 };
+  }
+  if(MEM.romSize === 0) return null;
+  return { buf: MEM.sram, size: FLASH.present ? FLASH.size : 0x8000, fill: 0xFF };
+}
+function markSaveDirty(){
+  const was = SAVE_DIRTY;
+  SAVE_DIRTY = true;
+  if(!was) updateSaveInfo();
+  if(savePersistTimer) return;
+  savePersistTimer = setTimeout(() => { savePersistTimer = null; persistSave(); }, 1200);
+}
+function persistSave(){
+  if(!SAVE_KEY || !SAVE_DIRTY) return;
+  const t = currentSaveTarget();
+  if(!t){ SAVE_DIRTY = false; return; }
+  try {
+    localStorage.setItem(SAVE_KEY, bytesToB64(t.buf.subarray(0, t.size)));
+    localStorage.setItem(SAVE_KEY + ':meta', JSON.stringify({ size: t.size, at: Date.now() }));
+    SAVE_DIRTY = false;
+  } catch(e){
+    SAVE_UNSUPPORTED = true;
+    setStatus('ブラウザにセーブを保存できませんでした。「.savを書き出す」でファイルとして残してください。', 'warn');
+  }
+  updateSaveInfo();
+}
+// Copies a stored save into the live save buffer. Returns true when a
+// stored save existed. Caller must have set SAVE_KEY, EMU_MODE and
+// (for GBA) the FLASH geometry / (for GB) GBE.rom + hasRam first.
+function restoreStoredSave(){
+  if(!SAVE_KEY) return false;
+  const t = currentSaveTarget();
+  if(!t) return false;
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if(!raw) return false;
+    const bytes = b64ToBytes(raw);
+    if(bytes.length === 0) return false;
+    t.buf.fill(t.fill);
+    t.buf.set(bytes.subarray(0, t.size));
+    SAVE_DIRTY = false;
+    return true;
+  } catch(e){ SAVE_UNSUPPORTED = true; return false; }
+}
+function storedSaveMeta(){
+  if(!SAVE_KEY) return null;
+  try {
+    const m = localStorage.getItem(SAVE_KEY + ':meta');
+    if(m) return JSON.parse(m);
+    const raw = localStorage.getItem(SAVE_KEY);
+    return raw ? { size: Math.floor(raw.length * 3 / 4), at: 0 } : null;
+  } catch(e){ return null; }
+}
+function updateSaveInfo(){
+  const el = document.getElementById('saveInfo');
+  if(!el) return;
+  if(!SAVE_KEY){
+    el.textContent = 'ROMを読み込むと、ゲーム内で書いたセーブがこの端末のブラウザに自動保存され、ページを閉じても次に同じROMを開いたとき読み込まれます。';
+    return;
+  }
+  if(SAVE_UNSUPPORTED){
+    el.innerHTML = 'このブラウザでは自動保存が使えません。ゲーム内でセーブしたら、<b>「.savを書き出す」</b>でファイルとして残してください。';
+    return;
+  }
+  const meta = storedSaveMeta();
+  if(SAVE_DIRTY){
+    el.innerHTML = '未保存の変更があります（自動で保存します）。' + (meta ? ' 前回の保存: ' + Math.round(meta.size / 1024) + 'KB' : '');
+  } else if(meta){
+    const when = meta.at ? new Date(meta.at).toLocaleString('ja-JP') : '日時不明';
+    el.innerHTML = '保存済みのセーブがあります（<b>' + Math.round(meta.size / 1024) + 'KB / ' + when + '</b>）。同じROMを開くと自動で読み込まれます。';
+  } else {
+    el.textContent = 'まだ保存データはありません。ゲーム内でセーブ（レポート）すると自動で保存されます。';
+  }
+}
+setInterval(() => { if(SAVE_DIRTY) persistSave(); }, 2000);
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden' && SAVE_DIRTY) persistSave(); });
+window.addEventListener('pagehide', () => { if(SAVE_DIRTY) persistSave(); });
+
+// ---------- ROM loading ----------
+const statusLine = document.getElementById('statusLine');
+function setStatus(msg, cls){
+  statusLine.textContent = msg;
+  statusLine.className = 'status-line' + (cls ? ' ' + cls : '');
+}
+function romHasStr(bytes, str){
+  const n = str.length;
+  outer:
+  for(let i = 0; i + n <= bytes.length; i++){
+    if(bytes[i] !== str.charCodeAt(0)) continue;
+    for(let j = 1; j < n; j++) if(bytes[i + j] !== str.charCodeAt(j)) continue outer;
+    return true;
+  }
+  return false;
+}
+function loadROM(buffer, name){
+  const bytes = new Uint8Array(buffer);
+  if(bytes.length > 0x2000000){ setStatus('32MBを超えるファイルは読み込めません。', 'bad'); return; }
+  // Switching ROMs: flush the previous ROM's unsaved changes first,
+  // while SAVE_KEY / EMU_MODE still point at it.
+  if(SAVE_DIRTY) persistSave();
+  // Game Boy ROM detection: extension, or Nintendo logo at 0x104
+  const isGB = /\.(gb|gbc)$/i.test(name || '') || (bytes.length >= 0x150 && bytes[0x104] === 0xCE && bytes[0x105] === 0xED && bytes[0x106] === 0x66 && bytes[0x107] === 0x66);
+  if(isGB){ gbLoadROM(bytes, name); return; }
+  if(bytes.length < 0xC0){ setStatus('ファイルが小さすぎます（' + bytes.length + ' bytes）。GBA ROMではない可能性があります。', 'bad'); return; }
+  EMU_MODE = 'gba';
+  if(lcdCanvas.width !== 240){ lcdCanvas.width = 240; lcdCanvas.height = 160; lcdCanvas.style.aspectRatio = '3 / 2'; }
+  MEM.rom.fill(0);
+  MEM.rom.set(bytes.subarray(0, 0x2000000));
+  MEM.romSize = bytes.length;
+  // Save-type detection via the Nintendo save string embedded in the ROM
+  FLASH.reset(); FLASH.present = false; FLASH.size = 0x10000;
+  if(romHasStr(bytes, 'FLASH1M_V')){ FLASH.present = true; FLASH.size = 0x20000; }
+  else if(romHasStr(bytes, 'FLASH512_V') || romHasStr(bytes, 'FLASH_V')){ FLASH.present = true; }
+  // header info
+  let title = '';
+  for(let i = 0; i < 12; i++){ const c = bytes[0xA0 + i]; if(c >= 0x20 && c < 0x7F) title += String.fromCharCode(c); }
+  let code = '';
+  for(let i = 0; i < 4; i++){ const c = bytes[0xAC + i]; if(c >= 0x20 && c < 0x7F) code += String.fromCharCode(c); }
+  // Restore this ROM's stored save (keyed by code + size + content
+  // hash, so a different ROM never picks up the wrong save). No
+  // stored save -> start from erased flash, as before.
+  SAVE_KEY = 'gbaemu.save.v1.gba.' + (code || '----') + '.' + bytes.length + '.' + romHashHex(bytes);
+  const restoredGBA = restoreStoredSave();
+  if(!restoredGBA){ MEM.sram.fill(0xFF); SAVE_DIRTY = false; }
+  updateSaveInfo();
+  document.getElementById('infoSys').textContent = 'Game Boy Advance';
+  document.getElementById('infoFile').textContent = name || '—';
+  document.getElementById('infoTitle').textContent = title || '(無題)';
+  document.getElementById('infoCode').textContent = code || '—';
+  document.getElementById('infoSize').textContent = (bytes.length / 1024).toFixed(0) + ' KB (' + bytes.length.toLocaleString() + ' bytes)';
+  document.getElementById('screenMsg').classList.add('hidden');
+  ['btnStart', 'btnPause', 'btnReset', 'btnShot', 'btnSaveNow', 'btnSaveExport', 'btnSaveImport', 'btnSaveDelete'].forEach(id => document.getElementById(id).disabled = false);
+  if(typeof refreshStateUI === 'function') refreshStateUI();
+  cpuReset(0x08000000);
+  setStatus('「' + (name || 'ROM') + '」を読み込みました。' + (restoredGBA ? '保存済みのセーブデータを読み込みました。続きから遊べます。' : 'Startで起動します。'), 'ok');
+  startEmu();
+}
+const fileInput = document.getElementById('fileInput');
+const fileNameEl = document.getElementById('fileName');
+function showFileName(n){
+  if(fileNameEl) fileNameEl.textContent = n ? ('選択中: ' + n) : 'ファイル未選択';
+  const fi = document.getElementById('infoFile');
+  if(fi && n) fi.textContent = n;
+}
+function handleFile(f){
+  if(!f) return;
+  showFileName(f.name);
+  setStatus('読み込み中: ' + f.name, '');
+  f.arrayBuffer().then(buf => loadROM(buf, f.name)).catch(() => setStatus('ファイルの読み込みに失敗しました。', 'bad'));
+}
+// The file input itself is the big visible tap target (no accept filter,
+// never display:none), so a tap opens the native chooser directly — the
+// reliable path inside the iOS Muse WebView. The change event then loads it.
+fileInput.addEventListener('change', () => {
+  const f = fileInput.files && fileInput.files[0];
+  handleFile(f);
+  fileInput.value = '';
+});
+const dropEl = document.getElementById('drop');
+['dragenter', 'dragover'].forEach(ev => dropEl.addEventListener(ev, (e) => { e.preventDefault(); dropEl.classList.add('drag'); }));
+['dragleave', 'drop'].forEach(ev => dropEl.addEventListener(ev, (e) => { e.preventDefault(); dropEl.classList.remove('drag'); }));
+dropEl.addEventListener('drop', (e) => {
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  handleFile(f);
+});
+dropEl.addEventListener('click', () => fileInput.click());
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
+
+document.getElementById('btnStart').addEventListener('click', startEmu);
+document.getElementById('btnPause').addEventListener('click', pauseEmu);
+document.getElementById('btnReset').addEventListener('click', () => {
+  if(EMU_MODE === 'gb'){
+    if(!GBE.loaded) return;
+    gbReset();
+    setStatus('リセットしました。', 'ok');
+    if(!CPU.running) gbStart();
+    return;
+  }
+  if(MEM.romSize === 0) return;
+  cpuReset(0x08000000);
+  setStatus('リセットしました。', 'ok');
+  if(!CPU.running) startEmu();
+});
+document.getElementById('btnShot').addEventListener('click', () => {
+  const c = document.createElement('canvas');
+  c.width = lcdCanvas.width * 3; c.height = lcdCanvas.height * 3;
+  const cx = c.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  cx.drawImage(lcdCanvas, 0, 0, c.width, c.height);
+  const a = document.createElement('a');
+  a.href = c.toDataURL('image/png');
+  a.download = EMU_MODE === 'gb' ? 'gb-screen.png' : 'gba-screen.png';
+  a.click();
+});
+const btnSound = document.getElementById('btnSound');
+function syncSoundBtn(){ btnSound.textContent = APU.muted ? '🔇 サウンド OFF' : '🔊 サウンド ON'; }
+btnSound.addEventListener('click', () => {
+  APU.muted = !APU.muted;
+  audioEnsure();
+  if(APU.master) APU.master.gain.value = APU.muted ? 0 : 0.9;
+  syncSoundBtn();
+});
+// ---------- Save-data buttons ----------
+function saveFileBaseName(){
+  const t = (document.getElementById('infoTitle').textContent || 'game').replace(/[\\/:*?"<>|]/g, '').trim();
+  return (t && t !== '—') ? t : 'game';
+}
+document.getElementById('btnSaveNow').addEventListener('click', () => {
+  if(!SAVE_KEY) return;
+  if(!currentSaveTarget()){ setStatus('このROMにはセーブ領域がありません。', 'warn'); return; }
+  SAVE_DIRTY = true; // force a write even if the flag was already clear
+  persistSave();
+  if(!SAVE_UNSUPPORTED) setStatus('セーブデータを保存しました。この端末のブラウザに残るので、ページを閉じても大丈夫です。', 'ok');
+});
+document.getElementById('btnSaveExport').addEventListener('click', () => {
+  const t = currentSaveTarget();
+  if(!t){ setStatus('このROMにはセーブ領域がありません。', 'warn'); return; }
+  const blob = new Blob([t.buf.slice(0, t.size)], { type: 'application/octet-stream' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = saveFileBaseName() + '.sav';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  setStatus('.savファイルを書き出しました。他のエミュレータでも使える形式です。', 'ok');
+});
+const saveInput = document.getElementById('saveInput');
+document.getElementById('btnSaveImport').addEventListener('click', () => saveInput.click());
+saveInput.addEventListener('change', () => {
+  const f = saveInput.files && saveInput.files[0];
+  saveInput.value = '';
+  if(!f) return;
+  const t = currentSaveTarget();
+  if(!t){ setStatus('先にROMを読み込んでください。', 'warn'); return; }
+  f.arrayBuffer().then(buf => {
+    const bytes = new Uint8Array(buf);
+    if(bytes.length === 0){ setStatus('セーブファイルが空です。', 'bad'); return; }
+    t.buf.fill(t.fill);
+    t.buf.set(bytes.subarray(0, t.size));
+    SAVE_DIRTY = true;
+    persistSave();
+    setStatus('セーブデータを読み込みました。Resetするとタイトル画面で読み込まれます。', 'ok');
+  }).catch(() => setStatus('セーブファイルの読み込みに失敗しました。', 'bad'));
+});
+const btnSaveDelete = document.getElementById('btnSaveDelete');
+let saveDeleteArmed = false, saveDeleteTimer = null;
+btnSaveDelete.addEventListener('click', () => {
+  if(!SAVE_KEY) return;
+  if(!saveDeleteArmed){
+    saveDeleteArmed = true;
+    btnSaveDelete.textContent = '本当に消しますか？もう一度タップで確定';
+    btnSaveDelete.classList.add('danger-armed');
+    saveDeleteTimer = setTimeout(() => {
+      saveDeleteArmed = false;
+      btnSaveDelete.textContent = 'セーブを消す';
+      btnSaveDelete.classList.remove('danger-armed');
+    }, 3500);
+    return;
+  }
+  clearTimeout(saveDeleteTimer);
+  saveDeleteArmed = false;
+  btnSaveDelete.textContent = 'セーブを消す';
+  btnSaveDelete.classList.remove('danger-armed');
+  try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(SAVE_KEY + ':meta'); } catch(e){}
+  const t = currentSaveTarget();
+  if(t) t.buf.fill(t.fill);
+  SAVE_DIRTY = false;
+  updateSaveInfo();
+  setStatus('セーブデータを消しました。ゲームをResetすると最初から始まります。', 'ok');
+});
+// ---------- Fast-forward UI ----------
+function romLoadedForState(){
+  // EMU_MODE / GBE live in the GB script block, which loads after
+  // this one; guard with typeof so the initial refreshStateUI()
+  // call (before any ROM exists) cannot throw.
+  if(typeof EMU_MODE !== 'undefined' && EMU_MODE === 'gb') return typeof GBE !== 'undefined' ? !!GBE.loaded : false;
+  return typeof MEM !== 'undefined' ? MEM.romSize > 0 : false;
+}
+function updateFfUI(){
+  const eff = effectiveSpeed();
+  const st = document.getElementById('ffStatus');
+  if(st) st.textContent = eff > 1 ? ('早送り中 ×' + eff + '（音声ミュート中）') : '通常速度 ×1';
+  const hold = document.getElementById('btnFFHold');
+  if(hold) hold.classList.toggle('active', !!ffHold);
+  const latch = document.getElementById('btnFFLatch');
+  if(latch) latch.textContent = ffLatch ? ('早送りをやめる（×' + ffRate + ' 固定中）') : '早送りを固定する';
+  const b2 = document.getElementById('btnFF2'), b4 = document.getElementById('btnFF4');
+  if(b2) b2.classList.toggle('sel', ffRate === 2);
+  if(b4) b4.classList.toggle('sel', ffRate === 4);
+  const ts = document.getElementById('topStatus');
+  if(ts && CPU.running) ts.textContent = eff > 1 ? ('FF ×' + eff) : (EMU_MODE === 'gb' ? 'RUNNING (GB)' : 'RUNNING');
+}
+function setFfHold(down){
+  down = !!down && romLoadedForState();
+  if(ffHold === down) { if(!down) updateFfUI(); return; }
+  ffHold = down;
+  if(!down && typeof APU !== 'undefined') APU.nextTime = 0;
+  updateFfUI();
+}
+function toggleFfLatch(){
+  if(!romLoadedForState()) return;
+  ffLatch = !ffLatch;
+  if(!ffLatch && typeof APU !== 'undefined') APU.nextTime = 0;
+  updateFfUI();
+}
+function setFfRate(r){ ffRate = (r === 4) ? 4 : 2; updateFfUI(); }
+(function wireFf(){
+  const hold = document.getElementById('btnFFHold');
+  if(hold){
+    hold.addEventListener('pointerdown', (e) => { e.preventDefault(); setFfHold(true); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => hold.addEventListener(ev, () => setFfHold(false)));
+    hold.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+  const latch = document.getElementById('btnFFLatch');
+  if(latch) latch.addEventListener('click', toggleFfLatch);
+  const b2 = document.getElementById('btnFF2'), b4 = document.getElementById('btnFF4');
+  if(b2) b2.addEventListener('click', () => setFfRate(2));
+  if(b4) b4.addEventListener('click', () => setFfRate(4));
+})();
+
+// ---------- State save (savestates) ----------
+// A savestate is a full machine snapshot (CPU registers, all RAM,
+// video / timer / DMA state and the APU's channel state), stored
+// per-ROM in this device's browser storage under a DIFFERENT key
+// than the battery save: SAVE_KEY is "gbaemu.save.v1.<...>" and the
+// state base key is "gbaemu.state.v1.<...>", with ".slotN" per slot
+// and ":data" for the binary blob. Saving / loading / deleting a
+// state never touches the .sav keys, and vice versa. The ROM itself
+// is never stored.
+function stateBaseKey(){
+  if(!SAVE_KEY) return null;
+  return SAVE_KEY.replace('.save.', '.state.');
+}
+function stateMetaKey(slot){ const b = stateBaseKey(); return b ? (b + '.slot' + slot) : null; }
+function stateDataKey(slot){ const b = stateBaseKey(); return b ? (b + '.slot' + slot + ':data') : null; }
+function clonePsg(S){
+  if(!S) return null;
+  return { seq: S.seq, seqAcc: S.seqAcc, ch: S.ch.map(c => ({
+    on: !!c.on, phase: c.phase, len: c.len, lenOn: !!c.lenOn,
+    envVol: c.envVol, envTimer: c.envTimer,
+    sweepTimer: c.sweepTimer, sweepOn: !!c.sweepOn, freqShadow: c.freqShadow, lfsr: c.lfsr,
+  })) };
+}
+function revivePsg(src){
+  const S = psgState();
+  if(src){
+    S.seq = src.seq | 0; S.seqAcc = src.seqAcc || 0;
+    (src.ch || []).forEach((c, i) => { if(S.ch[i]) Object.assign(S.ch[i], c); });
+  }
+  return S;
+}
+function readStateMeta(slot){
+  const mk = stateMetaKey(slot), dk = stateDataKey(slot);
+  if(!mk || !dk) return null;
+  try {
+    const raw = localStorage.getItem(mk);
+    const data = localStorage.getItem(dk);
+    if(!raw || !data) return null;
+    const meta = JSON.parse(raw);
+    if(!meta || meta.v !== 1) return null;
+    return meta;
+  } catch(e){ return null; }
+}
+function refreshStateUI(){
+  const loaded = romLoadedForState();
+  ['btnFFHold', 'btnFF2', 'btnFF4', 'btnFFLatch'].forEach(id => {
+    const el = document.getElementById(id);
+    if(el) el.disabled = !loaded;
+  });
+  updateFfUI();
+  const info = document.getElementById('stateInfo');
+  if(info){
+    info.textContent = loaded
+      ? '今いる場面そのものを丸ごと保存します（ゲーム内セーブの .sav とは別の保存領域です）。どの場面でも保存・読込できます。'
+      : '今いる場面そのものを丸ごと保存します（ゲーム内セーブの .sav とは別に保存されます）。ROMを読み込むと使えます。';
+  }
+  for(let slot = 0; slot < 3; slot++){
+    const meta = loaded ? readStateMeta(slot) : null;
+    const el = document.getElementById('stateMeta' + slot);
+    if(el){
+      if(meta){
+        const when = meta.at ? new Date(meta.at).toLocaleString('ja-JP') : '日時不明';
+        el.textContent = '保存済み: ' + when;
+        el.classList.add('filled');
+      } else {
+        el.textContent = loaded ? '空き' : '—';
+        el.classList.remove('filled');
+      }
+    }
+    document.querySelectorAll('[data-state-save="' + slot + '"]').forEach(b => b.disabled = !loaded);
+    document.querySelectorAll('[data-state-load="' + slot + '"]').forEach(b => b.disabled = !loaded || !meta);
+    document.querySelectorAll('[data-state-del="' + slot + '"]').forEach(b => b.disabled = !loaded || !meta);
+  }
+}
+function captureStateBinary(meta){
+  if(EMU_MODE === 'gb'){
+    return [GBE.ram, GBE.vram, GBE.wram, GBE.oam, GBE.hram, GBE.io];
+  }
+  const sramSize = Math.min(FLASH.present ? FLASH.size : 0x8000, MEM.sram.length);
+  meta.sramSize = sramSize;
+  return [MEM.wramB, MEM.wramC, MEM.io, MEM.pal, MEM.vram, MEM.oam, MEM.sram.subarray(0, sramSize)];
+}
+function buildStateMeta(){
+  const meta = { v: 1, mode: EMU_MODE, at: Date.now() };
+  if(EMU_MODE === 'gb'){
+    meta.gbe = {
+      ie: GBE.ie, iflag: GBE.iflag,
+      a: GBE.a, f: GBE.f, b: GBE.b, c: GBE.c, d: GBE.d, e: GBE.e, h: GBE.h, l: GBE.l,
+      sp: GBE.sp, pc: GBE.pc, ime: !!GBE.ime, imeDelay: GBE.imeDelay, halted: !!GBE.halted,
+      romBankLow: GBE.romBankLow, bankHigh: GBE.bankHigh, ramEnable: !!GBE.ramEnable, bankingMode: GBE.bankingMode,
+      divCounter: GBE.divCounter, timaCounter: GBE.timaCounter,
+      ppuClock: GBE.ppuClock, mode: GBE.mode, ly: GBE.ly,
+      cycles: GBE.cycles, instr: GBE.instr, frames: GBE.frames,
+    };
+    meta.apuGb = clonePsg(APU.gb);
+    meta.apuGba = clonePsg(APU.gba);
+    return meta;
+  }
+  meta.cpu = {
+    r: Array.from(CPU.r), cpsr: CPU.cpsr,
+    r13: Object.assign({}, CPU.r13), r14: Object.assign({}, CPU.r14), spsr: Object.assign({}, CPU.spsr),
+    r8fiq: Array.from(CPU.r8fiq), r13fiq: CPU.r13fiq, r14fiq: CPU.r14fiq, spsrFiq: CPU.spsrFiq,
+    pc: CPU.pc, instrAddr: CPU.instrAddr, thumb: !!CPU.thumb,
+    cycles: CPU.cycles, instructions: CPU.instructions, frames: CPU.frames,
+    halted: !!CPU.halted, haltMask: CPU.haltMask,
+    branched: !!CPU.branched, blPending: !!CPU.blPending, blHi: CPU.blHi || 0,
+    savedCpsr: CPU._savedCpsr, shCarry: (typeof SH_CARRY !== 'undefined' ? SH_CARRY : 0),
+  };
+  meta.flash = { present: !!FLASH.present, size: FLASH.size, bank: FLASH.bank, idMode: !!FLASH.idMode, state: FLASH.state };
+  meta.video = { refX: VIDEO.refX.slice(), refY: VIDEO.refY.slice(), irefX: VIDEO.irefX.slice(), irefY: VIDEO.irefY.slice(), frameCount: VIDEO.frameCount };
+  meta.timers = { counter: TIMERS.counter.slice(), remainder: TIMERS.remainder.slice(), reload: TIMER_RELOAD.slice() };
+  meta.dma = DMA_INT.map(s => s ? { src: s.src, dst: s.dst, count: s.count } : null);
+  meta.apu = {
+    fifoA: APU.fifoA.slice(), fifoB: APU.fifoB.slice(),
+    dsCurA: APU.dsCurA, dsCurB: APU.dsCurB, dsPosA: APU.dsPosA, dsPosB: APU.dsPosB,
+    waveBank: Array.from(APU.waveBank), waveSel: APU._waveBankSel,
+    gba: clonePsg(APU.gba), gb: clonePsg(APU.gb),
+  };
+  return meta;
+}
+function saveState(slot){
+  if(!romLoadedForState() || !SAVE_KEY){ setStatus('先にROMを読み込んでください。', 'warn'); return; }
+  const meta = buildStateMeta();
+  const parts = captureStateBinary(meta);
+  let total = 0;
+  for(const p of parts) total += p.length;
+  const blob = new Uint8Array(total);
+  let off = 0;
+  for(const p of parts){ blob.set(p, off); off += p.length; }
+  try {
+    localStorage.setItem(stateDataKey(slot), bytesToB64(blob));
+    localStorage.setItem(stateMetaKey(slot), JSON.stringify(meta));
+  } catch(e){
+    try { localStorage.removeItem(stateDataKey(slot)); localStorage.removeItem(stateMetaKey(slot)); } catch(e2){}
+    refreshStateUI();
+    setStatus('ステートを保存できませんでした（ブラウザの保存容量が不足している可能性があります）。空いているスロットや他のROMのステートを消してから試してください。', 'bad');
+    return;
+  }
+  refreshStateUI();
+  setStatus('スロット' + (slot + 1) + 'にステートを保存しました（' + new Date(meta.at).toLocaleString('ja-JP') + '）。ページを閉じても残ります。', 'ok');
+}
+function restoreStateBinary(meta, bytes){
+  let off = 0;
+  const take = (arr) => { arr.set(bytes.subarray(off, off + arr.length)); off += arr.length; };
+  if(EMU_MODE === 'gb'){
+    take(GBE.ram); take(GBE.vram); take(GBE.wram); take(GBE.oam); take(GBE.hram); take(GBE.io);
+    return;
+  }
+  take(MEM.wramB); take(MEM.wramC); take(MEM.io); take(MEM.pal); take(MEM.vram); take(MEM.oam);
+  const sramSize = Math.min(meta.sramSize || 0x8000, MEM.sram.length);
+  MEM.sram.fill(0xFF);
+  MEM.sram.set(bytes.subarray(off, off + sramSize));
+}
+function applyStateMeta(meta){
+  if(EMU_MODE === 'gb'){
+    const g = meta.gbe || {};
+    GBE.ie = g.ie | 0; GBE.iflag = g.iflag | 0;
+    GBE.a = g.a | 0; GBE.f = g.f | 0; GBE.b = g.b | 0; GBE.c = g.c | 0; GBE.d = g.d | 0; GBE.e = g.e | 0; GBE.h = g.h | 0; GBE.l = g.l | 0;
+    GBE.sp = g.sp | 0; GBE.pc = g.pc | 0; GBE.ime = !!g.ime; GBE.imeDelay = g.imeDelay | 0; GBE.halted = !!g.halted;
+    GBE.romBankLow = g.romBankLow | 0; GBE.bankHigh = g.bankHigh | 0; GBE.ramEnable = !!g.ramEnable; GBE.bankingMode = g.bankingMode | 0;
+    GBE.divCounter = g.divCounter | 0; GBE.timaCounter = g.timaCounter | 0;
+    GBE.ppuClock = g.ppuClock | 0; GBE.mode = g.mode | 0; GBE.ly = g.ly | 0;
+    GBE.cycles = g.cycles | 0; GBE.instr = g.instr | 0; GBE.frames = g.frames | 0;
+    APU.gb = revivePsg(meta.apuGb);
+    if(meta.apuGba) APU.gba = revivePsg(meta.apuGba);
+    APU.nextTime = 0;
+    for(let y = 0; y < 144; y++) gbRenderLine(y);
+    lcdCtx.putImageData(gbImg, 0, 0);
+    return;
+  }
+  const c = meta.cpu || {};
+  if(c.r) CPU.r.set(c.r);
+  CPU.cpsr = c.cpsr >>> 0;
+  CPU.r13 = Object.assign({}, c.r13); CPU.r14 = Object.assign({}, c.r14); CPU.spsr = Object.assign({}, c.spsr);
+  if(c.r8fiq) CPU.r8fiq.set(c.r8fiq);
+  CPU.r13fiq = c.r13fiq | 0; CPU.r14fiq = c.r14fiq | 0; CPU.spsrFiq = c.spsrFiq >>> 0;
+  CPU.pc = c.pc >>> 0; CPU.instrAddr = c.instrAddr >>> 0; CPU.thumb = !!c.thumb;
+  CPU.cycles = c.cycles | 0; CPU.instructions = c.instructions | 0; CPU.frames = c.frames | 0;
+  CPU.halted = !!c.halted; CPU.haltMask = c.haltMask | 0;
+  CPU.branched = !!c.branched; CPU.blPending = !!c.blPending; CPU.blHi = c.blHi | 0; CPU._savedCpsr = c.savedCpsr >>> 0;
+  try { SH_CARRY = c.shCarry | 0; } catch(e){}
+  CPU.r[15] = CPU.pc;
+  if(meta.flash){ FLASH.bank = meta.flash.bank | 0; FLASH.idMode = !!meta.flash.idMode; FLASH.state = meta.flash.state | 0; }
+  if(meta.video){
+    VIDEO.refX[0] = meta.video.refX[0] | 0; VIDEO.refX[1] = meta.video.refX[1] | 0;
+    VIDEO.refY[0] = meta.video.refY[0] | 0; VIDEO.refY[1] = meta.video.refY[1] | 0;
+    VIDEO.irefX[0] = meta.video.irefX[0] | 0; VIDEO.irefX[1] = meta.video.irefX[1] | 0;
+    VIDEO.irefY[0] = meta.video.irefY[0] | 0; VIDEO.irefY[1] = meta.video.irefY[1] | 0;
+    VIDEO.frameCount = meta.video.frameCount | 0;
+  }
+  if(meta.timers){
+    for(let i = 0; i < 4; i++){
+      TIMERS.counter[i] = meta.timers.counter[i] | 0;
+      TIMERS.remainder[i] = meta.timers.remainder[i] | 0;
+      TIMER_RELOAD[i] = meta.timers.reload[i] | 0;
+    }
+  }
+  if(meta.dma){ for(let i = 0; i < 4; i++) DMA_INT[i] = meta.dma[i] ? { src: meta.dma[i].src, dst: meta.dma[i].dst, count: meta.dma[i].count } : null; }
+  if(meta.apu){
+    APU.fifoA = (meta.apu.fifoA || []).slice(); APU.fifoB = (meta.apu.fifoB || []).slice();
+    APU.dsCurA = meta.apu.dsCurA | 0; APU.dsCurB = meta.apu.dsCurB | 0;
+    APU.dsPosA = meta.apu.dsPosA || 0; APU.dsPosB = meta.apu.dsPosB || 0;
+    if(meta.apu.waveBank) APU.waveBank.set(meta.apu.waveBank);
+    APU._waveBankSel = meta.apu.waveSel | 0;
+    APU.gba = revivePsg(meta.apu.gba);
+    APU.gb = revivePsg(meta.apu.gb);
+    APU.nextTime = 0;
+  }
+  updateKeyInput();
+  for(let y = 0; y < 160; y++) renderScanline(y);
+  lcdCtx.putImageData(imgData, 0, 0);
+}
+function loadState(slot){
+  if(!romLoadedForState() || !SAVE_KEY){ setStatus('先にROMを読み込んでください。', 'warn'); return; }
+  const meta = readStateMeta(slot);
+  if(!meta){ setStatus('スロット' + (slot + 1) + 'は空です。', 'warn'); refreshStateUI(); return; }
+  if(meta.mode !== EMU_MODE){ setStatus('このステートは別の機種用です。', 'bad'); return; }
+  let bytes;
+  try { bytes = b64ToBytes(localStorage.getItem(stateDataKey(slot))); }
+  catch(e){ setStatus('ステートの読み込みに失敗しました。', 'bad'); return; }
+  // Flush any pending battery save first (still the pre-load state),
+  // then stop the running frame loop before touching the machine:
+  // restoring mid-frame would mix two moments in one frame.
+  if(SAVE_DIRTY) persistSave();
+  const wasRunning = CPU.running;
+  if(rafId) cancelAnimationFrame(rafId);
+  rafId = null;
+  CPU.running = false;
+  try {
+    restoreStateBinary(meta, bytes);
+    applyStateMeta(meta);
+  } catch(e){
+    setStatus('ステートの復元に失敗しました: ' + e.message, 'bad');
+    if(wasRunning) startEmu();
+    return;
+  }
+  // The restored snapshot carries its own battery RAM image; do not
+  // let the .sav auto-persist overwrite the stored .sav with it.
+  SAVE_DIRTY = false;
+  if(savePersistTimer){ clearTimeout(savePersistTimer); savePersistTimer = null; }
+  lastTime = 0; timeAcc = 0;
+  refreshStateUI();
+  setStatus('スロット' + (slot + 1) + 'のステートを読み込みました（' + (meta.at ? new Date(meta.at).toLocaleString('ja-JP') : '日時不明') + ' の場面に戻りました）。', 'ok');
+  if(wasRunning) startEmu();
+}
+function deleteState(slot, btn){
+  if(!readStateMeta(slot)) return;
+  if(!btn.dataset.armed){
+    btn.dataset.armed = '1';
+    const orig = btn.textContent;
+    btn.textContent = '本当に消す？';
+    btn.classList.add('danger-armed');
+    setTimeout(() => { delete btn.dataset.armed; btn.textContent = orig; btn.classList.remove('danger-armed'); }, 3000);
+    return;
+  }
+  delete btn.dataset.armed;
+  btn.textContent = '消す';
+  btn.classList.remove('danger-armed');
+  try { localStorage.removeItem(stateMetaKey(slot)); localStorage.removeItem(stateDataKey(slot)); } catch(e){}
+  refreshStateUI();
+  setStatus('スロット' + (slot + 1) + 'のステートを消しました（ゲーム内セーブには影響しません）。', 'ok');
+}
+function quickStateSave(){ saveState(0); }
+function quickStateLoad(){ loadState(0); }
+document.querySelectorAll('[data-state-save]').forEach(b => b.addEventListener('click', () => saveState(parseInt(b.getAttribute('data-state-save'), 10))));
+document.querySelectorAll('[data-state-load]').forEach(b => b.addEventListener('click', () => loadState(parseInt(b.getAttribute('data-state-load'), 10))));
+document.querySelectorAll('[data-state-del]').forEach(b => b.addEventListener('click', () => deleteState(parseInt(b.getAttribute('data-state-del'), 10), b)));
+refreshStateUI();
+
+document.getElementById('btnDemo').addEventListener('click', () => {
+  try {
+    const rom = buildDemoROM();
+    loadROM(rom.buffer.slice(rom.byteOffset, rom.byteOffset + rom.byteLength), 'デモROM（内蔵）');
+    setStatus('デモROMを起動しました。グラデーションが流れたらCPU・描画とも動作しています。Aボタン長押しで色の流れが速くなります。', 'ok');
+  } catch(err){
+    setStatus('デモROMの生成に失敗しました: ' + err.message, 'bad');
+  }
+});
+</script>
+
+<script>
+'use strict';
+// ---------- Built-in demo ROM (hand-assembled ARM) ----------
+// Draws an animated gradient in Mode 3. Exercises: data processing,
+// shifted operands, LDR literal, LDRH/STRH, CMP/branches, key input.
+function buildDemoROM(){
+  const words = []; const labels = {}; const fixups = []; const litFix = [];
+  const litMap = new Map(); const litVals = [];
+  const AL = 0xE0000000;
+  const here = () => words.length * 4;
+  function emit(w){ words.push(w >>> 0); }
+  function label(n){ labels[n] = here(); }
+  function dpImm(opc, s, rn, rd, val){
+    for(let rot = 0; rot < 16; rot++){
+      let r;
+      if(rot === 0) r = val >>> 0;
+      else r = (((val << (rot * 2)) | (val >>> (32 - rot * 2))) >>> 0);
+      if(r <= 0xFF){ emit(AL | (1 << 25) | (opc << 21) | (s << 20) | (rn << 16) | (rd << 12) | (rot << 8) | r); return; }
+    }
+    throw new Error('immediate not encodable: 0x' + val.toString(16));
+  }
+  function dpShift(opc, s, rn, rd, rm, type, amt){ // register operand, immediate shift
+    emit(AL | (opc << 21) | (s << 20) | (rn << 16) | (rd << 12) | (amt << 7) | (type << 5) | rm);
+  }
+  function dpReg(opc, s, rn, rd, rm){ dpShift(opc, s, rn, rd, rm, 0, 0); }
+  const MOVs = (rd, rm, type, amt) => dpShift(13, 0, 0, rd, rm, type, amt);
+  const LSL = 0, LSR = 1;
+  function branch(cond, name, link){
+    fixups.push({ idx: words.length, cond, name, link: !!link });
+    emit(0);
+  }
+  function ldrLit(rd, val){
+    if(!litMap.has(val)){ litMap.set(val, litVals.length); litVals.push(val >>> 0); }
+    litFix.push({ idx: words.length, rd, val });
+    emit(0);
+  }
+  function strh(rd, rn){ emit(AL | 0x01C000B0 | (rn << 16) | (rd << 12)); }            // STRH rd,[rn]
+  function strhPost(rd, rn, off){ emit(AL | 0x00C000B0 | (1 << 23) | (rn << 16) | (rd << 12) | ((off & 0xF0) << 4) | 0xB0 | (off & 0xF)); } // STRH rd,[rn],#off (imm offset form I=1)
+  function ldrh(rd, rn){ emit(AL | 0x01D000B0 | (rn << 16) | (rd << 12)); }            // LDRH rd,[rn]
+
+  label('entry');
+  branch(0xE, 'main', false);
+  while(here() < 0xC0) emit(0); // header area (never executed)
+  label('main');
+  ldrLit(0, 0x04000000);            // r0 = IO base
+  ldrLit(1, 0x00000403);            // Mode 3 + BG2 enable
+  strh(1, 0);                       // DISPCNT
+  dpImm(13, 0, 0, 9, 0);            // r9 = frame = 0
+  label('frame');
+  ldrLit(2, 0x04000006);            // VCOUNT
+  label('waitvb');
+  ldrh(3, 2);
+  dpImm(10, 1, 3, 0, 160);          // CMP r3, #160
+  branch(0x1, 'waitvb', false);     // BNE waitvb
+  // keys: Right speeds up, Left slows down
+  ldrLit(2, 0x04000130);
+  ldrh(10, 2);                      // r10 = ~KEYINPUT (pressed = 0)
+  dpImm(8, 1, 10, 0, 16);           // TST r10, #16 (Right)
+  branch(0x1, 'noright', false);    // BNE noright
+  dpImm(4, 0, 9, 9, 3);             // frame += 3
+  label('noright');
+  dpImm(8, 1, 10, 0, 32);           // TST r10, #32 (Left)
+  branch(0x1, 'noleft', false);
+  dpImm(2, 0, 9, 9, 1);             // frame -= 1
+  label('noleft');
+  dpImm(8, 1, 10, 0, 1);            // TST r10, #1 (A)
+  branch(0x1, 'noa', false);
+  dpImm(4, 0, 9, 9, 6);             // frame += 6
+  label('noa');
+  // draw gradient
+  ldrLit(0, 0x06000000);            // r0 = VRAM ptr
+  dpImm(13, 0, 0, 5, 0);            // y = 0
+  label('yloop');
+  dpImm(13, 0, 0, 6, 0);            // x = 0
+  label('xloop');
+  MOVs(7, 6, LSR, 3);               // r7 = x >> 3            (R)
+  MOVs(8, 5, LSR, 3);               // r8 = y >> 3
+  MOVs(8, 8, LSL, 5);               // r8 <<= 5               (G)
+  dpReg(12, 0, 7, 7, 8);            // ORR r7, r7, r8
+  MOVs(8, 6, LSR, 4);               // r8 = x >> 4
+  dpReg(4, 0, 8, 8, 9);             // ADD r8, r8, frame
+  dpImm(0, 0, 8, 8, 31);            // AND r8, r8, #31
+  MOVs(8, 8, LSL, 10);              // r8 <<= 10              (B)
+  dpReg(12, 0, 7, 7, 8);            // ORR r7, r7, r8
+  strhPost(7, 0, 2);                // *vram++ = color
+  dpImm(4, 0, 6, 6, 1);             // x++
+  dpImm(10, 1, 6, 0, 240);          // CMP x, #240
+  branch(0xB, 'xloop', false);      // BLT xloop
+  dpImm(4, 0, 5, 5, 1);             // y++
+  dpImm(10, 1, 5, 0, 160);          // CMP y, #160
+  branch(0xB, 'yloop', false);      // BLT yloop
+  dpImm(4, 0, 9, 9, 1);             // frame++
+  branch(0xE, 'frame', false);      // B frame
+
+  // literal pool
+  const poolAddr = here();
+  for(const v of litVals) emit(v);
+  // patch branches
+  for(const f of fixups){
+    const target = labels[f.name];
+    const addr = f.idx * 4;
+    const off = ((target - (addr + 8)) / 4) & 0xFFFFFF;
+    words[f.idx] = ((f.cond << 28) | 0x0A000000 | (f.link ? 0x01000000 : 0) | off) >>> 0;
+  }
+  // patch literal loads: LDR rd, [PC, #off]
+  for(const f of litFix){
+    const addr = f.idx * 4;
+    const litAddr = poolAddr + litMap.get(f.val) * 4;
+    const off = litAddr - (addr + 8);
+    words[f.idx] = (AL | 0x059F0000 | (f.rd << 12) | (off & 0xFFF)) >>> 0;
+  }
+  const size = Math.max(0x200, words.length * 4);
+  const rom = new Uint8Array(size);
+  for(let i = 0; i < words.length; i++){
+    const v = words[i], o = i * 4;
+    rom[o] = v & 0xFF; rom[o + 1] = (v >> 8) & 0xFF; rom[o + 2] = (v >> 16) & 0xFF; rom[o + 3] = (v >> 24) & 0xFF;
+  }
+  const title = 'MUSE DEMO';
+  for(let i = 0; i < title.length; i++) rom[0xA0 + i] = title.charCodeAt(i);
+  const gc = 'MUS1';
+  for(let i = 0; i < 4; i++) rom[0xAC + i] = gc.charCodeAt(i);
+  rom[0xB2] = 0x96; // fixed value byte (cosmetic)
+  return rom;
+}
+</script>
+
+<script>
+'use strict';
+/* ============================================================
+   Game Boy (DMG) core — LR35902 CPU, MBC1/MBC3, DMG PPU
+   Boots without a boot ROM (post-boot register state).
+   Used for .gb / .gbc (DMG-compatible) ROMs such as
+   Pocket Monsters Aka (Pokemon Red JP, MBC1+RAM+BATT, 512KB).
+   ============================================================ */
+var EMU_MODE = 'gba';
+const GBE = {
+  rom: null, romBanks: 0, cartType: 0, hasRam: false,
+  ram: new Uint8Array(0x8000), vram: new Uint8Array(0x2000),
+  wram: new Uint8Array(0x2000), oam: new Uint8Array(0xA0),
+  hram: new Uint8Array(0x7F), io: new Uint8Array(0x80),
+  ie: 0, iflag: 0,
+  a: 0, f: 0, b: 0, c: 0, d: 0, e: 0, h: 0, l: 0, sp: 0, pc: 0,
+  ime: false, imeDelay: 0, halted: false,
+  romBankLow: 1, bankHigh: 0, ramEnable: false, bankingMode: 0,
+  divCounter: 0, timaCounter: 0,
+  ppuClock: 0, mode: 2, ly: 0,
+  cycles: 0, instr: 0, frames: 0, loaded: false,
+};
+const gbImg = lcdCtx.createImageData(160, 144);
+const GB_SHADES = [[155,188,15],[139,172,15],[48,98,48],[15,56,15]];
+const gbBgIdx = new Uint8Array(160);
+
+function gbRomBankNum(){
+  let low = GBE.romBankLow & 0x1F;
+  if(GBE.cartType >= 0x11 && GBE.cartType <= 0x13){ // MBC3
+    let b3 = GBE.romBankLow & 0x7F;
+    if(b3 === 0) b3 = 1;
+    return b3 % GBE.romBanks;
+  }
+  if(low === 0) low = 1;
+  const bank = ((GBE.bankHigh & 3) << 5) | low;
+  return GBE.romBanks ? bank % GBE.romBanks : 0;
+}
+function gbRomBank0(){
+  if(GBE.cartType >= 0x11 && GBE.cartType <= 0x13) return 0;
+  if(GBE.bankingMode === 1 && GBE.romBanks) return ((GBE.bankHigh & 3) << 5) % GBE.romBanks;
+  return 0;
+}
+function gbRamBankNum(){
+  if(GBE.cartType >= 0x11 && GBE.cartType <= 0x13) return GBE.bankHigh & 0x0F;
+  return GBE.bankingMode === 1 ? (GBE.bankHigh & 3) : 0;
+}
+function gbJoypadRead(){
+  const sel = GBE.io[0x00];
+  let low = 0x0F;
+  // keyState order (GBA mapping): A0 B1 Select2 Start3 Right4 Left5 Up6 Down7
+  if(!(sel & 0x10)){ // d-pad selected
+    if(keyState[4]) low &= ~0x01;
+    if(keyState[5]) low &= ~0x02;
+    if(keyState[6]) low &= ~0x04;
+    if(keyState[7]) low &= ~0x08;
+  }
+  if(!(sel & 0x20)){ // buttons selected
+    if(keyState[0]) low &= ~0x01;
+    if(keyState[1]) low &= ~0x02;
+    if(keyState[2]) low &= ~0x04;
+    if(keyState[3]) low &= ~0x08;
+  }
+  return (0xC0 | (sel & 0x30) | low) & 0xFF;
+}
+function gbR(addr){
+  addr &= 0xFFFF;
+  if(addr < 0x4000) return GBE.rom[(gbRomBank0() * 0x4000 + addr) % GBE.rom.length];
+  if(addr < 0x8000) return GBE.rom[(gbRomBankNum() * 0x4000 + (addr - 0x4000)) % GBE.rom.length];
+  if(addr < 0xA000) return GBE.vram[addr - 0x8000];
+  if(addr < 0xC000){
+    if(!GBE.ramEnable || !GBE.hasRam) return 0xFF;
+    return GBE.ram[(gbRamBankNum() * 0x2000 + (addr - 0xA000)) & 0x7FFF];
+  }
+  if(addr < 0xE000) return GBE.wram[addr - 0xC000];
+  if(addr < 0xFE00) return GBE.wram[addr - 0xE000];
+  if(addr < 0xFEA0) return GBE.oam[addr - 0xFE00];
+  if(addr < 0xFF00) return 0xFF;
+  if(addr < 0xFF80){
+    const off = addr - 0xFF00;
+    if(off === 0x00) return gbJoypadRead();
+    if(off === 0x04) return (GBE.divCounter >> 8) & 0xFF;
+    if(off === 0x0F) return GBE.iflag | 0xE0;
+    if(off === 0x41) return 0x80 | (GBE.io[0x41] & 0x78) | (GBE.ly === GBE.io[0x45] ? 0x04 : 0) | GBE.mode;
+    if(off === 0x44) return GBE.ly;
+    return GBE.io[off];
+  }
+  if(addr < 0xFFFF) return GBE.hram[addr - 0xFF80];
+  return GBE.ie;
+}
+function gbW(addr, val){
+  addr &= 0xFFFF; val &= 0xFF;
+  if(addr < 0x8000){ // MBC registers
+    const isMBC3 = GBE.cartType >= 0x11 && GBE.cartType <= 0x13;
+    if(addr < 0x2000) GBE.ramEnable = (val & 0x0F) === 0x0A;
+    else if(addr < 0x4000) GBE.romBankLow = isMBC3 ? (val & 0x7F) : (val & 0x1F);
+    else if(addr < 0x6000) GBE.bankHigh = val;
+    else GBE.bankingMode = val & 1;
+    return;
+  }
+  if(addr < 0xA000){ GBE.vram[addr - 0x8000] = val; return; }
+  if(addr < 0xC000){
+    if(GBE.ramEnable && GBE.hasRam){ GBE.ram[(gbRamBankNum() * 0x2000 + (addr - 0xA000)) & 0x7FFF] = val; if(typeof markSaveDirty === 'function') markSaveDirty(); }
+    return;
+  }
+  if(addr < 0xE000){ GBE.wram[addr - 0xC000] = val; return; }
+  if(addr < 0xFE00){ GBE.wram[addr - 0xE000] = val; return; }
+  if(addr < 0xFEA0){ GBE.oam[addr - 0xFE00] = val; return; }
+  if(addr < 0xFF00) return;
+  if(addr < 0xFF80){
+    const off = addr - 0xFF00;
+    if(off === 0x04){ GBE.divCounter = 0; GBE.io[0x04] = 0; return; }
+    if(off === 0x0F){ GBE.iflag = val & 0x1F; return; }
+    if(off === 0x44) return; // LY read-only
+    if(off === 0x46){ // OAM DMA
+      GBE.io[0x46] = val;
+      const src = val << 8;
+      for(let i = 0; i < 160; i++) GBE.oam[i] = gbR(src + i);
+      return;
+    }
+    if(off === 0x02 && (val & 0x80)){ // serial transfer: complete instantly, no link partner
+      GBE.io[0x01] = 0xFF;
+      GBE.io[0x02] = val & 0x7F;
+      GBE.iflag |= 0x08;
+      return;
+    }
+    GBE.io[off] = val;
+    if(off >= 0x10 && off <= 0x3F && typeof apuRegWriteGB === 'function') apuRegWriteGB(off);
+    return;
+  }
+  if(addr < 0xFFFF){ GBE.hram[addr - 0xFF80] = val; return; }
+  GBE.ie = val;
+}
+// register pair helpers
+function gbBC(){ return ((GBE.b << 8) | GBE.c) >>> 0; }
+function gbDE(){ return ((GBE.d << 8) | GBE.e) >>> 0; }
+function gbHL(){ return ((GBE.h << 8) | GBE.l) >>> 0; }
+function gbSetBC(v){ GBE.b = (v >> 8) & 0xFF; GBE.c = v & 0xFF; }
+function gbSetDE(v){ GBE.d = (v >> 8) & 0xFF; GBE.e = v & 0xFF; }
+function gbSetHL(v){ GBE.h = (v >> 8) & 0xFF; GBE.l = v & 0xFF; }
+function gbGetR(i){
+  switch(i){ case 0: return GBE.b; case 1: return GBE.c; case 2: return GBE.d; case 3: return GBE.e;
+    case 4: return GBE.h; case 5: return GBE.l; case 6: return gbR(gbHL()); default: return GBE.a; }
+}
+function gbSetR(i, v){
+  v &= 0xFF;
+  switch(i){ case 0: GBE.b = v; break; case 1: GBE.c = v; break; case 2: GBE.d = v; break; case 3: GBE.e = v; break;
+    case 4: GBE.h = v; break; case 5: GBE.l = v; break; case 6: gbW(gbHL(), v); break; default: GBE.a = v; }
+}
+function gbGetRP(i){
+  switch(i){ case 0: return gbBC(); case 1: return gbDE(); case 2: return gbHL(); default: return GBE.sp; }
+}
+function gbSetRP(i, v){
+  v &= 0xFFFF;
+  switch(i){ case 0: gbSetBC(v); break; case 1: gbSetDE(v); break; case 2: gbSetHL(v); break; default: GBE.sp = v; }
+}
+function gbGetRP2(i){
+  switch(i){ case 0: return gbBC(); case 1: return gbDE(); case 2: return gbHL(); default: return ((GBE.a << 8) | GBE.f) >>> 0; }
+}
+function gbSetRP2(i, v){
+  v &= 0xFFFF;
+  switch(i){ case 0: gbSetBC(v); break; case 1: gbSetDE(v); break; case 2: gbSetHL(v); break;
+    default: GBE.a = (v >> 8) & 0xFF; GBE.f = v & 0xF0; }
+}
+function gbPush(v){
+  GBE.sp = (GBE.sp - 1) & 0xFFFF; gbW(GBE.sp, (v >> 8) & 0xFF);
+  GBE.sp = (GBE.sp - 1) & 0xFFFF; gbW(GBE.sp, v & 0xFF);
+}
+function gbPop(){
+  const lo = gbR(GBE.sp); GBE.sp = (GBE.sp + 1) & 0xFFFF;
+  const hi = gbR(GBE.sp); GBE.sp = (GBE.sp + 1) & 0xFFFF;
+  return ((hi << 8) | lo) >>> 0;
+}
+function gbCond(cc){
+  switch(cc){ case 0: return !(GBE.f & 0x80); case 1: return !!(GBE.f & 0x80);
+    case 2: return !(GBE.f & 0x10); default: return !!(GBE.f & 0x10); }
+}
+function gbALU(kind, val){
+  const a = GBE.a, carry = (GBE.f & 0x10) ? 1 : 0;
+  let res, f = 0;
+  switch(kind){
+    case 0: res = a + val; f = ((res & 0xFF) === 0 ? 0x80 : 0) | (((a & 0xF) + (val & 0xF)) > 0xF ? 0x20 : 0) | (res > 0xFF ? 0x10 : 0); GBE.a = res & 0xFF; break;
+    case 1: res = a + val + carry; f = ((res & 0xFF) === 0 ? 0x80 : 0) | (((a & 0xF) + (val & 0xF) + carry) > 0xF ? 0x20 : 0) | (res > 0xFF ? 0x10 : 0); GBE.a = res & 0xFF; break;
+    case 2: res = a - val; f = 0x40 | ((res & 0xFF) === 0 ? 0x80 : 0) | (((a & 0xF) - (val & 0xF)) < 0 ? 0x20 : 0) | (res < 0 ? 0x10 : 0); GBE.a = res & 0xFF; break;
+    case 3: res = a - val - carry; f = 0x40 | ((res & 0xFF) === 0 ? 0x80 : 0) | (((a & 0xF) - (val & 0xF) - carry) < 0 ? 0x20 : 0) | (res < 0 ? 0x10 : 0); GBE.a = res & 0xFF; break;
+    case 4: GBE.a = a & val; f = (GBE.a === 0 ? 0x80 : 0) | 0x20; break;
+    case 5: GBE.a = a ^ val; f = (GBE.a === 0 ? 0x80 : 0); break;
+    case 6: GBE.a = a | val; f = (GBE.a === 0 ? 0x80 : 0); break;
+    default: res = a - val; f = 0x40 | ((res & 0xFF) === 0 ? 0x80 : 0) | (((a & 0xF) - (val & 0xF)) < 0 ? 0x20 : 0) | (res < 0 ? 0x10 : 0); break;
+  }
+  GBE.f = f;
+}
+function gbInc8(v){
+  const res = (v + 1) & 0xFF;
+  GBE.f = (GBE.f & 0x10) | (res === 0 ? 0x80 : 0) | (((v & 0xF) === 0xF) ? 0x20 : 0);
+  return res;
+}
+function gbDec8(v){
+  const res = (v - 1) & 0xFF;
+  GBE.f = (GBE.f & 0x10) | (res === 0 ? 0x80 : 0) | 0x40 | (((v & 0xF) === 0) ? 0x20 : 0);
+  return res;
+}
+function gbFetch16(){
+  const lo = gbR(GBE.pc); GBE.pc = (GBE.pc + 1) & 0xFFFF;
+  const hi = gbR(GBE.pc); GBE.pc = (GBE.pc + 1) & 0xFFFF;
+  return ((hi << 8) | lo) >>> 0;
+}
+function gbDispatchInterrupt(){
+  const pend = GBE.ie & GBE.iflag & 0x1F;
+  for(let i = 0; i < 5; i++){
+    if(pend & (1 << i)){
+      GBE.iflag &= ~(1 << i);
+      GBE.ime = false; GBE.imeDelay = 0; GBE.halted = false;
+      gbPush(GBE.pc);
+      GBE.pc = 0x40 + i * 8;
+      return true;
+    }
+  }
+  return false;
+}
+function gbDAA(){
+  let a = GBE.a; const f = GBE.f; let carry = !!(f & 0x10);
+  if(!(f & 0x40)){
+    if((f & 0x20) || (a & 0x0F) > 9) a += 0x06;
+    if(carry || a > 0x99){ a += 0x60; carry = true; }
+  } else {
+    if(f & 0x20) a -= 0x06;
+    if(f & 0x10) a -= 0x60;
+  }
+  a &= 0xFF; GBE.a = a;
+  GBE.f = (f & 0x40) | (a === 0 ? 0x80 : 0) | (carry ? 0x10 : 0);
+}
+function gbCB(){
+  const cb = gbR(GBE.pc); GBE.pc = (GBE.pc + 1) & 0xFFFF;
+  const idx = cb & 7, bit = (cb >> 3) & 7, grp = cb >> 6;
+  if(grp === 0){
+    let v = gbGetR(idx), carry = 0, res;
+    switch(bit){
+      case 0: carry = v >> 7; res = ((v << 1) | carry) & 0xFF; break;
+      case 1: carry = v & 1; res = ((v >> 1) | (carry << 7)) & 0xFF; break;
+      case 2: carry = v >> 7; res = ((v << 1) | ((GBE.f & 0x10) ? 1 : 0)) & 0xFF; break;
+      case 3: carry = v & 1; res = ((v >> 1) | ((GBE.f & 0x10) ? 0x80 : 0)) & 0xFF; break;
+      case 4: carry = v >> 7; res = (v << 1) & 0xFF; break;
+      case 5: carry = v & 1; res = ((v >> 1) | (v & 0x80)) & 0xFF; break;
+      case 6: res = (((v & 0xF) << 4) | (v >> 4)) & 0xFF; carry = 0; break;
+      default: carry = v & 1; res = (v >> 1) & 0xFF; break;
+    }
+    gbSetR(idx, res);
+    GBE.f = (res === 0 ? 0x80 : 0) | (carry ? 0x10 : 0);
+  } else if(grp === 1){
+    const v = gbGetR(idx);
+    GBE.f = (GBE.f & 0x10) | 0x20 | ((v & (1 << bit)) ? 0 : 0x80);
+  } else if(grp === 2){
+    gbSetR(idx, gbGetR(idx) & ~(1 << bit));
+  } else {
+    gbSetR(idx, gbGetR(idx) | (1 << bit));
+  }
+  return idx === 6 ? (grp === 1 ? 12 : 16) : 8;
+}
+function gbStep(){
+  GBE.instr++;
+  if(GBE.imeDelay > 0){ GBE.imeDelay--; if(GBE.imeDelay === 0) GBE.ime = true; }
+  if(GBE.ime && (GBE.ie & GBE.iflag & 0x1F)){ if(gbDispatchInterrupt()) return 20; }
+  const op = gbR(GBE.pc); GBE.pc = (GBE.pc + 1) & 0xFFFF;
+  // ---- exact opcodes ----
+  switch(op){
+    case 0x00: return 4;
+    case 0xCB: return gbCB();
+    case 0x76: GBE.halted = true; return 4;
+    case 0x10: GBE.pc = (GBE.pc + 1) & 0xFFFF; return 4; // STOP
+    case 0xF3: GBE.ime = false; GBE.imeDelay = 0; return 4;
+    case 0xFB: GBE.imeDelay = 2; return 4;
+    case 0xC9: GBE.pc = gbPop(); return 16;
+    case 0xD9: GBE.pc = gbPop(); GBE.ime = true; GBE.imeDelay = 0; return 16;
+    case 0xE9: GBE.pc = gbHL(); return 4;
+    case 0xF9: GBE.sp = gbHL(); return 8;
+    case 0xC3: GBE.pc = gbFetch16(); return 16;
+    case 0xCD: { const t = gbFetch16(); gbPush(GBE.pc); GBE.pc = t; return 24; }
+    case 0x08: { const t = gbFetch16(); gbW(t, GBE.sp & 0xFF); gbW((t + 1) & 0xFFFF, (GBE.sp >> 8) & 0xFF); return 20; }
+    case 0x07: { const c = GBE.a >> 7; GBE.a = ((GBE.a << 1) | c) & 0xFF; GBE.f = c ? 0x10 : 0; return 4; }
+    case 0x0F: { const c = GBE.a & 1; GBE.a = ((GBE.a >> 1) | (c << 7)) & 0xFF; GBE.f = c ? 0x10 : 0; return 4; }
+    case 0x17: { const c = GBE.a >> 7; GBE.a = ((GBE.a << 1) | ((GBE.f & 0x10) ? 1 : 0)) & 0xFF; GBE.f = c ? 0x10 : 0; return 4; }
+    case 0x1F: { const c = GBE.a & 1; GBE.a = ((GBE.a >> 1) | ((GBE.f & 0x10) ? 0x80 : 0)) & 0xFF; GBE.f = c ? 0x10 : 0; return 4; }
+    case 0x27: gbDAA(); return 4;
+    case 0x2F: GBE.a = (~GBE.a) & 0xFF; GBE.f |= 0x60; return 4;
+    case 0x37: GBE.f = (GBE.f & 0x80) | 0x10; return 4;
+    case 0x3F: GBE.f = (GBE.f & 0x80) | ((GBE.f & 0x10) ? 0 : 0x10); return 4;
+    case 0x02: gbW(gbBC(), GBE.a); return 8;
+    case 0x12: gbW(gbDE(), GBE.a); return 8;
+    case 0x22: { const t = gbHL(); gbW(t, GBE.a); gbSetHL((t + 1) & 0xFFFF); return 8; }
+    case 0x32: { const t = gbHL(); gbW(t, GBE.a); gbSetHL((t - 1) & 0xFFFF); return 8; }
+    case 0x0A: GBE.a = gbR(gbBC()); return 8;
+    case 0x1A: GBE.a = gbR(gbDE()); return 8;
+    case 0x2A: { const t = gbHL(); GBE.a = gbR(t); gbSetHL((t + 1) & 0xFFFF); return 8; }
+    case 0x3A: { const t = gbHL(); GBE.a = gbR(t); gbSetHL((t - 1) & 0xFFFF); return 8; }
+    case 0x18: { const e = gbR(GBE.pc); GBE.pc = (GBE.pc + 1 + (e < 128 ? e : e - 256)) & 0xFFFF; return 12; }
+    case 0xE0: { const o = gbR(GBE.pc); GBE.pc = (GBE.pc + 1) & 0xFFFF; gbW(0xFF00 + o, GBE.a); return 12; }
+    case 0xF0: { const o = gbR(GBE.pc); GBE.pc = (GBE.pc + 1) & 0xFFFF; GBE.a = gbR(0xFF00 + o); return 12; }
+    case 0xE2: gbW(0xFF00 + GBE.c, GBE.a); return 8;
+    case 0xF2: GBE.a = gbR(0xFF00 + GBE.c); return 8;
+    case 0xEA: gbW(gbFetch16(), GBE.a); return 16;
+    case 0xFA: GBE.a = gbR(gbFetch16()); return 16;
+    case 0xE8: case 0xF8: {
+      const e = gbR(GBE.pc); GBE.pc = (GBE.pc + 1) & 0xFFFF;
+      const se = e < 128 ? e : e - 256;
+      const res = (GBE.sp + se) & 0xFFFF;
+      GBE.f = (((GBE.sp & 0xF) + (e & 0xF)) > 0xF ? 0x20 : 0) | (((GBE.sp & 0xFF) + (e & 0xFF)) > 0xFF ? 0x10 : 0);
+      if(op === 0xE8){ GBE.sp = res; return 16; }
+      gbSetHL(res); return 12;
+    }
+  }
+  // ---- pattern opcodes ----
+  if(op >= 0x40 && op < 0x80){
+    const dst = (op >> 3) & 7, src = op & 7;
+    gbSetR(dst, gbGetR(src));
+    return (dst === 6 || src === 6) ? 8 : 4;
+  }
+  if(op >= 0x80 && op < 0xC0){
+    gbALU((op >> 3) & 7, gbGetR(op & 7));
+    return (op & 7) === 6 ? 8 : 4;
+  }
+  if((op & 0xC7) === 0x06){ const i = (op >> 3) & 7; const v = gbR(GBE.pc); GBE.pc = (GBE.pc + 1) & 0xFFFF; gbSetR(i, v); return i === 6 ? 12 : 8; }
+  if((op & 0xC7) === 0x04){ const i = (op >> 3) & 7; gbSetR(i, gbInc8(gbGetR(i))); return i === 6 ? 12 : 4; }
+  if((op & 0xC7) === 0x05){ const i = (op >> 3) & 7; gbSetR(i, gbDec8(gbGetR(i))); return i === 6 ? 12 : 4; }
+  if((op & 0xCF) === 0x01){ gbSetRP((op >> 4) & 3, gbFetch16()); return 12; }
+  if((op & 0xCF) === 0x03){ const i = (op >> 4) & 3; gbSetRP(i, (gbGetRP(i) + 1) & 0xFFFF); return 8; }
+  if((op & 0xCF) === 0x0B){ const i = (op >> 4) & 3; gbSetRP(i, (gbGetRP(i) - 1) & 0xFFFF); return 8; }
+  if((op & 0xCF) === 0x09){
+    const hl = gbHL(), v = gbGetRP((op >> 4) & 3), res = hl + v;
+    GBE.f = (GBE.f & 0x80) | (((hl & 0xFFF) + (v & 0xFFF)) > 0xFFF ? 0x20 : 0) | (res > 0xFFFF ? 0x10 : 0);
+    gbSetHL(res & 0xFFFF); return 8;
+  }
+  if((op & 0xE7) === 0x20){
+    const e = gbR(GBE.pc); GBE.pc = (GBE.pc + 1) & 0xFFFF;
+    if(gbCond((op >> 3) & 3)){ GBE.pc = (GBE.pc + (e < 128 ? e : e - 256)) & 0xFFFF; return 12; }
+    return 8;
+  }
+  if((op & 0xE7) === 0xC0){ if(gbCond((op >> 3) & 3)){ GBE.pc = gbPop(); return 20; } return 8; }
+  if((op & 0xE7) === 0xC2){ const t = gbFetch16(); if(gbCond((op >> 3) & 3)){ GBE.pc = t; return 16; } return 12; }
+  if((op & 0xE7) === 0xC4){ const t = gbFetch16(); if(gbCond((op >> 3) & 3)){ gbPush(GBE.pc); GBE.pc = t; return 24; } return 12; }
+  if((op & 0xCF) === 0xC1){ gbSetRP2((op >> 4) & 3, gbPop()); return 12; }
+  if((op & 0xCF) === 0xC5){ gbPush(gbGetRP2((op >> 4) & 3)); return 16; }
+  if((op & 0xC7) === 0xC6){ const v = gbR(GBE.pc); GBE.pc = (GBE.pc + 1) & 0xFFFF; gbALU((op >> 3) & 7, v); return 8; }
+  if((op & 0xC7) === 0xC7){ gbPush(GBE.pc); GBE.pc = op & 0x38; return 16; }
+  return 4; // invalid opcode: NOP
+}
+// ---------- GB timers + PPU ----------
+function gbStatCheck(){ if(GBE.ly === GBE.io[0x45] && (GBE.io[0x41] & 0x40)) GBE.iflag |= 0x02; }
+function gbAdvance(c){
+  GBE.cycles += c;
+  GBE.divCounter = (GBE.divCounter + c) & 0xFFFF;
+  if(GBE.io[0x07] & 0x04){
+    const period = [1024, 16, 64, 256][GBE.io[0x07] & 3];
+    GBE.timaCounter += c;
+    while(GBE.timaCounter >= period){
+      GBE.timaCounter -= period;
+      GBE.io[0x05] = (GBE.io[0x05] + 1) & 0xFF;
+      if(GBE.io[0x05] === 0){ GBE.io[0x05] = GBE.io[0x06]; GBE.iflag |= 0x04; }
+    }
+  }
+  const lcdc = GBE.io[0x40];
+  if(!(lcdc & 0x80)){ GBE.ly = 0; GBE.mode = 0; GBE.ppuClock = 0; return; }
+  GBE.ppuClock += c;
+  let guard = 0;
+  while(guard++ < 8){
+    if(GBE.ly >= 144){
+      if(GBE.ppuClock < 456) break;
+      GBE.ppuClock -= 456; GBE.ly++;
+      if(GBE.ly >= 154){ GBE.ly = 0; GBE.mode = 2; gbStatCheck(); }
+    } else if(GBE.mode === 2){
+      if(GBE.ppuClock < 80) break;
+      GBE.ppuClock -= 80; GBE.mode = 3;
+    } else if(GBE.mode === 3){
+      if(GBE.ppuClock < 172) break;
+      GBE.ppuClock -= 172; GBE.mode = 0;
+      gbRenderLine(GBE.ly);
+      if(GBE.io[0x41] & 0x08) GBE.iflag |= 0x02;
+    } else {
+      if(GBE.ppuClock < 204) break;
+      GBE.ppuClock -= 204; GBE.ly++;
+      if(GBE.ly === 144){
+        GBE.mode = 1; GBE.iflag |= 0x01;
+        if(GBE.io[0x41] & 0x10) GBE.iflag |= 0x02;
+        lcdCtx.putImageData(gbImg, 0, 0);
+      } else {
+        GBE.mode = 2;
+        if(GBE.io[0x41] & 0x20) GBE.iflag |= 0x02;
+      }
+      gbStatCheck();
+    }
+  }
+}
+function gbTileAddr(tileId, signedMode, fineY){
+  if(signedMode){
+    const sid = tileId < 128 ? tileId + 128 : tileId - 128;
+    return 0x800 + sid * 16 + fineY * 2;
+  }
+  return tileId * 16 + fineY * 2;
+}
+function gbRenderLine(y){
+  const lcdc = GBE.io[0x40];
+  const d = gbImg.data;
+  const base = y * 160 * 4;
+  const bgp = GBE.io[0x47];
+  const signedMode = !(lcdc & 0x10);
+  if(!(lcdc & 0x80) || !(lcdc & 0x01)){
+    const s = GB_SHADES[bgp & 3];
+    for(let x = 0; x < 160; x++){
+      gbBgIdx[x] = 0;
+      const o = base + x * 4;
+      d[o] = s[0]; d[o + 1] = s[1]; d[o + 2] = s[2]; d[o + 3] = 255;
+    }
+  } else {
+    const mapBase = (lcdc & 0x08) ? 0x1C00 : 0x1800;
+    const scx = GBE.io[0x43], scy = GBE.io[0x42];
+    const bgY = (y + scy) & 0xFF;
+    const tileRow = bgY >> 3, fineY = bgY & 7;
+    for(let x = 0; x < 160; x++){
+      const bgX = (x + scx) & 0xFF;
+      const tileId = GBE.vram[mapBase + (tileRow << 5) + (bgX >> 3)];
+      const ta = gbTileAddr(tileId, signedMode, fineY);
+      const lo = GBE.vram[ta], hi = GBE.vram[ta + 1];
+      const bit = 7 - (bgX & 7);
+      const ci = (((hi >> bit) & 1) << 1) | ((lo >> bit) & 1);
+      gbBgIdx[x] = ci;
+      const s = GB_SHADES[(bgp >> (ci * 2)) & 3];
+      const o = base + x * 4;
+      d[o] = s[0]; d[o + 1] = s[1]; d[o + 2] = s[2]; d[o + 3] = 255;
+    }
+    // Window
+    if(lcdc & 0x20){
+      const wy = GBE.io[0x4A], wx = GBE.io[0x4B] - 7;
+      if(y >= wy && wx < 160){
+        const wMap = (lcdc & 0x40) ? 0x1C00 : 0x1800;
+        const winY = y - wy, wRow = winY >> 3, wFine = winY & 7;
+        for(let x = Math.max(0, wx); x < 160; x++){
+          const winX = x - wx;
+          const tileId = GBE.vram[wMap + (wRow << 5) + (winX >> 3)];
+          const ta = gbTileAddr(tileId, signedMode, wFine);
+          const lo = GBE.vram[ta], hi = GBE.vram[ta + 1];
+          const bit = 7 - (winX & 7);
+          const ci = (((hi >> bit) & 1) << 1) | ((lo >> bit) & 1);
+          gbBgIdx[x] = ci;
+          const s = GB_SHADES[(bgp >> (ci * 2)) & 3];
+          const o = base + x * 4;
+          d[o] = s[0]; d[o + 1] = s[1]; d[o + 2] = s[2]; d[o + 3] = 255;
+        }
+      }
+    }
+  }
+  // Sprites
+  if((lcdc & 0x82) === 0x82){
+    const tall = !!(lcdc & 0x04);
+    const height = tall ? 16 : 8;
+    const found = [];
+    for(let i = 0; i < 40 && found.length < 10; i++){
+      const sy = GBE.oam[i * 4] - 16;
+      if(y >= sy && y < sy + height) found.push(i);
+    }
+    found.sort((p, q) => {
+      const xp = GBE.oam[p * 4 + 1], xq = GBE.oam[q * 4 + 1];
+      return xp !== xq ? xq - xp : q - p;
+    });
+    for(const i of found){
+      const sy = GBE.oam[i * 4] - 16, sx = GBE.oam[i * 4 + 1] - 8;
+      let tile = GBE.oam[i * 4 + 2];
+      const attr = GBE.oam[i * 4 + 3];
+      let row = y - sy;
+      if(attr & 0x40) row = height - 1 - row;
+      if(tall) tile &= 0xFE;
+      const ta = tile * 16 + row * 2;
+      const lo = GBE.vram[ta], hi = GBE.vram[ta + 1];
+      const pal = GBE.io[(attr & 0x10) ? 0x49 : 0x48];
+      const behind = !!(attr & 0x80);
+      for(let px = 0; px < 8; px++){
+        const x = sx + px;
+        if(x < 0 || x >= 160) continue;
+        const bit = (attr & 0x20) ? px : 7 - px;
+        const ci = (((hi >> bit) & 1) << 1) | ((lo >> bit) & 1);
+        if(ci === 0) continue;
+        if(behind && gbBgIdx[x] !== 0) continue;
+        const s = GB_SHADES[(pal >> (ci * 2)) & 3];
+        const o = base + x * 4;
+        d[o] = s[0]; d[o + 1] = s[1]; d[o + 2] = s[2]; d[o + 3] = 255;
+      }
+    }
+  }
+}
+// ---------- GB reset / load / run ----------
+function gbReset(){
+  // Cartridge RAM is battery-backed on real hardware: it survives a
+  // reset. Do NOT clear GBE.ram here — gbLoadROM decides whether to
+  // restore a stored save or start fresh.
+  GBE.vram.fill(0); GBE.wram.fill(0); GBE.oam.fill(0); GBE.hram.fill(0); GBE.io.fill(0);
+  GBE.a = 0x01; GBE.f = 0xB0; GBE.b = 0x00; GBE.c = 0x13;
+  GBE.d = 0x00; GBE.e = 0xD8; GBE.h = 0x01; GBE.l = 0x4D;
+  GBE.sp = 0xFFFE; GBE.pc = 0x0100;
+  GBE.ime = false; GBE.imeDelay = 0; GBE.halted = false;
+  GBE.ie = 0; GBE.iflag = 0;
+  GBE.romBankLow = 1; GBE.bankHigh = 0; GBE.ramEnable = false; GBE.bankingMode = 0;
+  GBE.divCounter = 0; GBE.timaCounter = 0;
+  GBE.ppuClock = 0; GBE.mode = 2; GBE.ly = 0;
+  GBE.cycles = 0; GBE.instr = 0; GBE.frames = 0;
+  GBE.io[0x00] = 0xCF; GBE.io[0x02] = 0x7E;
+  GBE.io[0x40] = 0x91; GBE.io[0x46] = 0xFF;
+  GBE.io[0x47] = 0xFC; GBE.io[0x48] = 0xFF; GBE.io[0x49] = 0xFF;
+  GBE.io[0x26] = 0xF1;
+  if(typeof apuResetAll === 'function') apuResetAll();
+}
+function gbLoadROM(bytes, name){
+  if(bytes.length < 0x8000){ setStatus('GB ROMが小さすぎます（' + bytes.length + ' bytes）。', 'bad'); return; }
+  EMU_MODE = 'gb';
+  GBE.rom = bytes;
+  GBE.romBanks = Math.max(1, Math.round(bytes.length / 0x4000));
+  GBE.cartType = bytes[0x147];
+  GBE.hasRam = [0x02, 0x03, 0x08, 0x09, 0x0C, 0x0D, 0x12, 0x13, 0x1A, 0x1C, 0x1D, 0x1E].indexOf(GBE.cartType) >= 0 || bytes[0x149] > 0;
+  let title = '';
+  for(let i = 0; i < 15; i++){
+    const ch = bytes[0x134 + i];
+    if(ch === 0) break;
+    if(ch >= 0x20 && ch < 0x7F) title += String.fromCharCode(ch);
+  }
+  gbReset();
+  GBE.loaded = true;
+  // Restore this cartridge's stored save (gbReset no longer wipes the
+  // battery RAM). No stored save -> start with empty RAM.
+  SAVE_KEY = 'gbaemu.save.v1.gb.' + (title || 'gb') + '.' + bytes.length + '.' + romHashHex(bytes);
+  const restoredGB = restoreStoredSave();
+  if(!restoredGB){ GBE.ram.fill(0); SAVE_DIRTY = false; }
+  updateSaveInfo();
+  if(lcdCanvas.width !== 160){ lcdCanvas.width = 160; lcdCanvas.height = 144; lcdCanvas.style.aspectRatio = '10 / 9'; }
+  for(let i = 0; i < gbImg.data.length; i += 4){ gbImg.data[i] = 155; gbImg.data[i + 1] = 188; gbImg.data[i + 2] = 15; gbImg.data[i + 3] = 255; }
+  lcdCtx.putImageData(gbImg, 0, 0);
+  const jpTitle = title === 'POKEMON RED' ? 'ポケットモンスター 赤' : '';
+  document.getElementById('infoSys').textContent = 'Game Boy';
+  document.getElementById('infoTitle').textContent = (title || '(無題)') + (jpTitle ? '（' + jpTitle + '）' : '');
+  const mapper = (GBE.cartType >= 0x11 && GBE.cartType <= 0x13) ? 'MBC3' : (GBE.cartType === 0x00 ? 'ROM ONLY' : 'MBC1');
+  document.getElementById('infoCode').textContent = mapper + ' (0x' + GBE.cartType.toString(16).toUpperCase().padStart(2, '0') + ')';
+  document.getElementById('infoSize').textContent = (bytes.length / 1024).toFixed(0) + ' KB (' + bytes.length.toLocaleString() + ' bytes)';
+  document.getElementById('infoFile').textContent = name || '—';
+  document.getElementById('screenMsg').classList.add('hidden');
+  ['btnStart', 'btnPause', 'btnReset', 'btnShot', 'btnSaveNow', 'btnSaveExport', 'btnSaveImport', 'btnSaveDelete'].forEach(id => document.getElementById(id).disabled = false);
+  if(typeof refreshStateUI === 'function') refreshStateUI();
+  setStatus('「' + (name || 'GB ROM') + '」を読み込みました。GBモードで起動します。' + (restoredGB ? '保存済みのセーブデータを読み込みました。' : ''), 'ok');
+  gbStart();
+}
+function gbRunFrame(){
+  if(!GBE.loaded) return;
+  let fc = 0;
+  while(fc < 70224){
+    if(GBE.halted){
+      gbAdvance(4); fc += 4;
+      if((GBE.ie & GBE.iflag & 0x1F) !== 0) GBE.halted = false;
+      continue;
+    }
+    const c = gbStep();
+    gbAdvance(c);
+    fc += c;
+  }
+  GBE.frames++;
+  if(typeof apuSchedule === 'function') apuSchedule('gb');
+}
+function gbStart(){
+  if(!GBE.loaded) return;
+  if(typeof audioEnsure === 'function') audioEnsure();
+  CPU.running = true;
+  document.getElementById('led').classList.add('on');
+  document.getElementById('infoState').textContent = '実行中（GB）';
+  document.getElementById('topStatus').textContent = 'RUNNING (GB)';
+  lastTime = 0; timeAcc = 0;
+  if(rafId) cancelAnimationFrame(rafId);
+  rafId = requestAnimationFrame(loop);
+}
+function gbPause(){
+  CPU.running = false;
+  if(rafId) cancelAnimationFrame(rafId); rafId = null;
+  document.getElementById('led').classList.remove('on');
+  document.getElementById('infoState').textContent = '一時停止';
+  document.getElementById('topStatus').textContent = 'PAUSED';
+}
+</script>
 </body>
 </html>

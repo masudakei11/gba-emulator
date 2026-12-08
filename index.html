@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GBA Emulator v0.1</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>GBA Emulator <small>v0.1</small></h1>
+  <div id="drop">
+    <canvas id="screen" width="240" height="160"></canvas>
+    <p>ここに .gba ファイルをドラッグ＆ドロップ</p>
+  </div>
+  <div class="controls">
+    <label>ROM: <input type="file" id="rom" accept=".gba,.bin"></label>
+    <button id="start">Start</button>
+    <button id="pause">Pause</button>
+    <button id="reset">Reset</button>
+  </div>
+  <p class="info">FPS: <span id="fps">0</span> / PC: <span id="pc">0x08000000</span></p>
+  <p id="status">-</p>
+  <section class="keys">
+    <h2>キー操作</h2>
+    <ul>
+      <li>矢印キー: 十字キー</li><li>X: Aボタン / Z: Bボタン</li>
+      <li>A: Lボタン / S: Rボタン</li><li>Enter: Start / Shift: Select</li>
+    </ul>
+  </section>
+</main>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
